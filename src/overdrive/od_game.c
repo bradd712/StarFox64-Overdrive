@@ -32,6 +32,7 @@ static int sSeenActive;    /* the player has been in control at least once this 
 static int sSawDown;       /* the Arwing was destroyed (PLAYERSTATE_DOWN) this stage */
 static int sBgmFixPending; /* make sure the stage music starts if the intro did not play */
 static int sSawIntro;
+static int sIntroFrames;
 static int sIntroInjected; /* we pressed START to skip the intro */      /* the level intro actually ran (so its script starts the music itself) */
 static int sAwaitStart = 0; /* we asked for a PLAY transition and it has not happened yet */
 
@@ -113,6 +114,7 @@ static void begin_stage(int level) {
     sSawDown = 0;
     sSawIntro = 0;
     sIntroInjected = 0;
+    sIntroFrames = 0;
     sBgmFixPending = 1;
 }
 
@@ -221,10 +223,16 @@ RECOMP_HOOK("Game_Update") void od_on_game_update_pre(void) {
 
     /* Skip the level intro with the game's own START-to-skip path (it only works for planets you have cleared once
      * in your save; otherwise the intro simply plays, with its normal audio). */
-    if (in_stage() && gGameState == GSTATE_PLAY && gPlayer[0].state == PLAYERSTATE_LEVEL_INTRO &&
-        recomp_get_config_u32("skip_intros") == 0) {
-        gControllerPress[gMainController].button |= START_BUTTON;
-        sIntroInjected = 1;
+    if (in_stage() && gGameState == GSTATE_PLAY && gPlayState == PLAY_UPDATE &&
+        gPlayer[0].state == PLAYERSTATE_LEVEL_INTRO && !sIntroInjected && recomp_get_config_u32("skip_intros") == 0) {
+        /* ONE press, after the intro has had a moment to initialise (the game's skip re-runs its level init, so
+         * pressing every frame would re-run it while it is half way through). */
+        if (++sIntroFrames >= 20) {
+            int pad = (gMainController >= 0 && gMainController < 4) ? gMainController : 0;
+            gControllerPress[pad].button |= START_BUTTON;
+            sIntroInjected = 1;
+            recomp_printf("[Overdrive] skipping level intro\n");
+        }
     }
 
     want = wanted_screen();
@@ -353,13 +361,15 @@ RECOMP_HOOK_RETURN("Game_Update") void od_on_game_update_post(void) {
     }
     pl = &gPlayer[0];
 
-    if (pl->state == PLAYERSTATE_DOWN) {
+    /* The player struct still holds the previous stage's state until the new stage has initialised, so only trust it
+     * once the game is actually updating. */
+    if (gPlayState == PLAY_UPDATE && pl->state == PLAYERSTATE_DOWN) {
         sSawDown = 1;
     }
-    if (pl->state == PLAYERSTATE_LEVEL_INTRO) {
+    if (gPlayState == PLAY_UPDATE && pl->state == PLAYERSTATE_LEVEL_INTRO) {
         sSawIntro = 1;
     }
-    if (pl->state == PLAYERSTATE_ACTIVE && !sSeenActive) {
+    if (gPlayState == PLAY_UPDATE && pl->state == PLAYERSTATE_ACTIVE && !sSeenActive) {
         sSeenActive = 1;
         if (sBgmFixPending) {
             sBgmFixPending = 0;
