@@ -30,12 +30,12 @@ static int sRunCounter = 0;
 /* per-stage flags */
 static int sSeenActive;    /* the player has been in control at least once this stage */
 static int sSawDown;       /* the Arwing was destroyed (PLAYERSTATE_DOWN) this stage */
-static int sBgmFixPending; /* we skipped the intro, so make sure the stage music starts */
+static int sBgmFixPending; /* make sure the stage music starts if the intro did not play */
+static int sSawIntro;
+static int sIntroInjected; /* we pressed START to skip the intro */      /* the level intro actually ran (so its script starts the music itself) */
+static int sAwaitStart = 0; /* we asked for a PLAY transition and it has not happened yet */
 
-/* Game functions we call that are not in the headers (both exist in Starfox64RecompSyms). They are what the map
- * itself runs when you launch a level, which is why we call them instead of setting gNextGameState ourselves. */
-extern void Map_LevelStart_AudioSpecSetup(s32 level);
-extern void Map_PlayLevel(void);
+extern u8 sSaveSlotFromLevel[20];
 
 /* per-stage sampling baselines */
 static int sLastHit;
@@ -67,36 +67,53 @@ void od_post_action(int action, int arg) {
 
 /* ---- helpers ---- */
 
+static void mark_all_stages_cleared(void);
+
 static void start_run(void) {
     sRunCounter++;
+    mark_all_stages_cleared();
     od_run_start(&gOdRun, &gOdMeta, (unsigned int) gGameFrameCount * 2654435761u + (unsigned int) sRunCounter * 40503u);
 }
 
-/*
- * Launch a stage exactly like the map does. Setting gNextLevel/gNextGameState alone skips things the map does for
- * us: the per-level audio spec (instrument/sample banks), clearing saved checkpoints from the previous stage
- * (gSavedObjectLoadIndex / gSavedPathProgress) and the intro-cutscene flag. A stale checkpoint from another level is
- * a very likely cause of crashes when a different stage is loaded "out of order".
- */
+/* Mark a level's planet as already cleared in the save. The game only lets you skip a level intro (START) on planets
+ * you have beaten, so OverDrive makes it think every stage in the pool has been beaten. Done before a run starts. */
+static void mark_stage_cleared(int level) {
+    if (level >= 0 && level < 20) {
+        gSaveFile.save.data.planet[sSaveSlotFromLevel[level]].normalClear = 1;
+    }
+}
+
+static void mark_all_stages_cleared(void) {
+    int i;
+    for (i = 0; i < od_pool_size(); i++) {
+        mark_stage_cleared(od_pool_stage(i));
+    }
+}
+
+/* Start a stage by asking the game for a PLAY transition (Game_SetGameState does the rest). */
 static void begin_stage(int level) {
     recomp_printf("[Overdrive] start stage: level=%d (%s) blind=%d ante=%d bossCond=%d target=%d\n", level,
                   od_stage_name(level), od_current_blind_kind(&gOdRun), gOdRun.ante, gOdRun.bossCond,
                   gOdRun.target[gOdRun.current]);
-    gCurrentLevel = level;
+    mark_stage_cleared(level);
     gNextLevel = level;
     gNextLevelPhase = 0;
-    gLevelPhase = 0;
-    Map_LevelStart_AudioSpecSetup(level);
-    Map_PlayLevel(); /* sets GSTATE_PLAY, Play_Setup(), zeroes checkpoints, re-arms the intro */
+    gNextGameState = GSTATE_PLAY;
+    /* The map clears checkpoints from the previous stage before a launch; a stale one makes the next level load from
+     * the wrong place. */
+    gSavedObjectLoadIndex = 0;
+    gSavedPathProgress = 0.0f;
     gHitCount = 0;
     gSavedHitCount = 0;
     gLifeCount[0] = 0; /* a previous death leaves this at -1, which would read as an instant game over */
+    sAwaitStart = 1;
     sNeedLoadout = 1;
     sHitCooldown = 0;
     sSeenActive = 0;
     sSawDown = 0;
-    sBgmFixPending = 0;
-    od_ui_hud_show(1);
+    sSawIntro = 0;
+    sIntroInjected = 0;
+    sBgmFixPending = 1;
 }
 
 static void apply_action(int act, int arg) {
@@ -207,7 +224,7 @@ RECOMP_HOOK("Game_Update") void od_on_game_update_pre(void) {
     if (in_stage() && gGameState == GSTATE_PLAY && gPlayer[0].state == PLAYERSTATE_LEVEL_INTRO &&
         recomp_get_config_u32("skip_intros") == 0) {
         gControllerPress[gMainController].button |= START_BUTTON;
-        sBgmFixPending = 1;
+        sIntroInjected = 1;
     }
 
     want = wanted_screen();
@@ -251,6 +268,9 @@ RECOMP_HOOK("Game_SetGameState") void od_on_set_state_pre(void) {
     if (!in_stage() || gNextGameState == GSTATE_NONE) {
         return;
     }
+    if (sAwaitStart && gNextGameState == GSTATE_PLAY) {
+        return; /* this is our own stage start */
+    }
     switch (gNextGameState) {
         case GSTATE_GAME_OVER:
             recomp_printf("[Overdrive] stage ended: died\n");
@@ -271,6 +291,13 @@ RECOMP_HOOK("Game_SetGameState") void od_on_set_state_pre(void) {
     }
     od_ui_hud_show(0);
     sUiDirty = 1;
+}
+
+RECOMP_HOOK_RETURN("Game_SetGameState") void od_on_set_state_post(void) {
+    if (sAwaitStart && gGameState == GSTATE_PLAY) {
+        sAwaitStart = 0;
+        od_ui_hud_show(1);
+    }
 }
 
 /* BGM that level scripts normally start when the intro ends. After a skipped intro, levels whose environment has no
@@ -329,11 +356,16 @@ RECOMP_HOOK_RETURN("Game_Update") void od_on_game_update_post(void) {
     if (pl->state == PLAYERSTATE_DOWN) {
         sSawDown = 1;
     }
+    if (pl->state == PLAYERSTATE_LEVEL_INTRO) {
+        sSawIntro = 1;
+    }
     if (pl->state == PLAYERSTATE_ACTIVE && !sSeenActive) {
         sSeenActive = 1;
         if (sBgmFixPending) {
             sBgmFixPending = 0;
-            fix_bgm_after_skip();
+            if (!sSawIntro || sIntroInjected) {
+                fix_bgm_after_skip(); /* the intro (and the music its script starts) was skipped */
+            }
         }
     }
 
