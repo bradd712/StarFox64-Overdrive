@@ -29,7 +29,9 @@ int main(void) {
     od_ui_show_screen(OD_SCREEN_BLIND);
     od_select_blind(&gOdRun, &level); od_stage_end(&gOdRun, &gOdMeta, 0);
     od_ui_show_screen(OD_SCREEN_OVER);
+    od_ui_nav(1); od_ui_nav(-1); od_ui_nav(1); od_ui_confirm();
     od_ui_show_screen(OD_SCREEN_NONE);
+    od_ui_nav(1);
     for (s = 1; s <= 5; s++) od_ui_show_screen(s);
     printf("ui smoke ok: %d calls, %d text sets, longest %d\n", g_calls, notes, longest);
     return 0;

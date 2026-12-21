@@ -174,7 +174,17 @@ RECOMP_HOOK("Game_Update") void od_on_game_update_pre(void) {
         sUiDirty = 0;
     }
     if (sShownScreen != OD_SCREEN_NONE) {
-        /* the hub is a menu on top of the map: keep the game's map from seeing button presses */
+        /* the hub is a menu on top of the map: drive it from the pad, then hide the buttons from the game */
+        u16 pressed = gControllerPress[0].button;
+        if (pressed & (CONT_UP | CONT_LEFT)) {
+            od_ui_nav(-1);
+        }
+        if (pressed & (CONT_DOWN | CONT_RIGHT)) {
+            od_ui_nav(1);
+        }
+        if (pressed & (CONT_A | CONT_START)) {
+            od_ui_confirm();
+        }
         gControllerPress[0].button = 0;
         gControllerHold[0].button = 0;
     }

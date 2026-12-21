@@ -40,11 +40,17 @@ static int sHudSig[8];
 typedef struct {
     int act;
     int arg;
+    int late; /* navigation order: late buttons come after all others (e.g. sell buttons) */
+    RecompuiResource id;
 } BtnData;
 
 #define MAX_BTNS 48
 static BtnData sBtns[MAX_BTNS];
 static int sBtnCount;
+static int sNav[MAX_BTNS]; /* indices into sBtns in controller navigation order */
+static int sNavCount;
+static int sSel;
+static int sBuildLate; /* set while building the loadout so its buttons are navigated last */
 
 static void on_click(RecompuiResource resource, const RecompuiEventData* event, void* userdata) {
     BtnData* b = (BtnData*) userdata;
@@ -112,6 +118,8 @@ static RecompuiResource button(RecompuiContext c, RecompuiResource parent, const
     if (sBtnCount < MAX_BTNS) {
         sBtns[sBtnCount].act = act;
         sBtns[sBtnCount].arg = arg;
+        sBtns[sBtnCount].late = sBuildLate;
+        sBtns[sBtnCount].id = e;
         recompui_register_callback(e, on_click, &sBtns[sBtnCount]);
         sBtnCount++;
     }
@@ -185,7 +193,9 @@ static void loadout(RecompuiContext c, RecompuiResource parent, int sellable) {
             b[0] = 0;
             od_cat(b, BUF, "SELL +");
             od_cat_int(b, BUF, od_rarity_base_price(d->rarity) / 2);
+            sBuildLate = 1;
             button(c, chip, b, 0, OD_ACT_SELL, i, -1, 26);
+            sBuildLate = 0;
         } else if (id) {
             text(c, chip, od_rarity_name(d->rarity), 11, rarity_color(d->rarity));
         }
@@ -517,6 +527,62 @@ static void build_over(RecompuiContext c, RecompuiResource body) {
     button(c, row, "MODE SELECT", 0, OD_ACT_MODE_SELECT, 0, 240, 52);
 }
 
+/* ---- controller navigation ----
+ * Click events only reach the mod if the host dispatches UI callbacks, so every screen is also fully usable with the
+ * pad: od_game.c feeds D-pad / A presses to od_ui_nav / od_ui_confirm. */
+
+static void style_selected(int navIndex, int selected) {
+    RecompuiResource id;
+    if (navIndex < 0 || navIndex >= sNavCount) {
+        return;
+    }
+    id = sBtns[sNav[navIndex]].id;
+    if (selected) {
+        recompui_set_border_width(id, PX(3), UNIT_DP);
+        recompui_set_border_color(id, &COL_GOLD);
+    } else {
+        recompui_set_border_width(id, 0.0f, UNIT_DP);
+    }
+}
+
+static void build_nav(void) {
+    int i;
+    sNavCount = 0;
+    for (i = 0; i < sBtnCount; i++) {
+        if (!sBtns[i].late) {
+            sNav[sNavCount++] = i;
+        }
+    }
+    for (i = 0; i < sBtnCount; i++) {
+        if (sBtns[i].late) {
+            sNav[sNavCount++] = i;
+        }
+    }
+    sSel = 0;
+    style_selected(0, 1);
+}
+
+void od_ui_nav(int dir) {
+    int next;
+    if (!sMenuVisible || sNavCount == 0 || dir == 0) {
+        return;
+    }
+    next = (sSel + (dir > 0 ? 1 : sNavCount - 1)) % sNavCount;
+    recompui_open_context(sMenuCtx);
+    style_selected(sSel, 0);
+    style_selected(next, 1);
+    recompui_close_context(sMenuCtx);
+    sSel = next;
+}
+
+int od_ui_confirm(void) {
+    if (!sMenuVisible || sNavCount == 0) {
+        return 0;
+    }
+    od_post_action(sBtns[sNav[sSel]].act, sBtns[sNav[sSel]].arg);
+    return 1;
+}
+
 /* ---- public ---- */
 
 void od_ui_show_screen(int screen) {
@@ -527,8 +593,6 @@ void od_ui_show_screen(int screen) {
     if (screen == OD_SCREEN_NONE) {
         if (sMenuVisible) {
             recompui_hide_context(sMenuCtx);
-            recompui_set_context_captures_input(sMenuCtx, 0);
-            recompui_set_context_captures_mouse(sMenuCtx, 0);
             sMenuVisible = 0;
         }
         return;
@@ -560,11 +624,15 @@ void od_ui_show_screen(int screen) {
             build_over(sMenuCtx, sMenuBody);
             break;
     }
+    spacer(sMenuCtx, sMenuBody);
+    {
+        RecompuiResource hint = text(sMenuCtx, sMenuBody, "D-PAD  SELECT        A  CONFIRM", 13, &COL_DIM);
+        recompui_set_text_align(hint, TEXT_ALIGN_CENTER);
+    }
+    build_nav();
     recompui_close_context(sMenuCtx);
     if (!sMenuVisible) {
         recompui_show_context(sMenuCtx);
-        recompui_set_context_captures_input(sMenuCtx, 1);
-        recompui_set_context_captures_mouse(sMenuCtx, 1);
         sMenuVisible = 1;
     }
 }
@@ -664,7 +732,10 @@ void od_ui_init(void) {
     recompui_set_height(root, 100.0f, UNIT_PERCENT);
     recompui_set_background_color(root, &COL_BG);
     recompui_close_context(sMenuCtx);
-    recompui_hide_context(sMenuCtx);
+    /* Contexts start hidden; hiding one that is not shown is a fatal error in the host. Clicks are captured so the
+     * game does not see the mouse; pad input is NOT captured, od_game.c reads the pad itself and masks it. */
+    recompui_set_context_captures_input(sMenuCtx, 0);
+    recompui_set_context_captures_mouse(sMenuCtx, 1);
 
     /* HUD context: transparent, never captures input. */
     sHudCtx = recompui_create_context();
@@ -685,7 +756,6 @@ void od_ui_init(void) {
     sHudCombo = text(sHudCtx, panel, "", 14, &COL_TEXT);
     sHudCredits = text(sHudCtx, panel, "", 14, &COL_GOLD);
     recompui_close_context(sHudCtx);
-    recompui_hide_context(sHudCtx);
     recompui_set_context_captures_input(sHudCtx, 0);
     recompui_set_context_captures_mouse(sHudCtx, 0);
 }
