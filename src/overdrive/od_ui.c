@@ -1,0 +1,691 @@
+#include "modding.h"
+#include "recompui.h"
+
+#include "od_game.h"
+
+/*
+ * Overdrive UI. Layout is ported from the 1280x720 design mockups; recompui works in dp on a 1080-high canvas, so
+ * every design pixel is scaled by 1.5 (PX). Screens are rebuilt from scratch whenever they change: menu contexts are
+ * only touched from the game thread (inside Game_Update hooks), click callbacks just post an action.
+ */
+
+#define PX(v) ((float) (v) * 1.5f)
+
+static const RecompuiColor COL_BG = { 6, 10, 21, 255 };
+static const RecompuiColor COL_PANEL = { 14, 22, 44, 255 };
+static const RecompuiColor COL_PANEL2 = { 20, 32, 62, 255 };
+static const RecompuiColor COL_LINE = { 44, 62, 104, 255 };
+static const RecompuiColor COL_TEXT = { 232, 238, 250, 255 };
+static const RecompuiColor COL_DIM = { 140, 156, 190, 255 };
+static const RecompuiColor COL_CYAN = { 56, 214, 255, 255 };
+static const RecompuiColor COL_RED = { 255, 107, 94, 255 };
+static const RecompuiColor COL_GOLD = { 255, 200, 61, 255 };
+static const RecompuiColor COL_GREEN = { 61, 220, 151, 255 };
+static const RecompuiColor COL_CRIMSON = { 255, 107, 126, 255 };
+static const RecompuiColor COL_CLEAR = { 0, 0, 0, 0 };
+static const RecompuiColor COL_HUD = { 6, 10, 21, 200 };
+
+static RecompuiContext sMenuCtx = RECOMPUI_NULL_CONTEXT;
+static RecompuiContext sHudCtx = RECOMPUI_NULL_CONTEXT;
+static RecompuiResource sMenuBody = RECOMPUI_NULL_RESOURCE;
+static int sMenuVisible = 0;
+static int sHudVisible = 0;
+
+/* HUD labels */
+static RecompuiResource sHudBlind, sHudScore, sHudMath, sHudCombo, sHudCredits;
+static int sHudSig[8];
+
+/* ---- button callbacks ---- */
+
+typedef struct {
+    int act;
+    int arg;
+} BtnData;
+
+#define MAX_BTNS 48
+static BtnData sBtns[MAX_BTNS];
+static int sBtnCount;
+
+static void on_click(RecompuiResource resource, const RecompuiEventData* event, void* userdata) {
+    BtnData* b = (BtnData*) userdata;
+    if (event->type == UI_EVENT_CLICK && b != 0) {
+        od_post_action(b->act, b->arg);
+    }
+}
+
+/* ---- element helpers (all must run between open_context / close_context) ---- */
+
+static const RecompuiColor* rarity_color(int rarity) {
+    static const RecompuiColor c[4] = { { 185, 198, 219, 255 }, { 61, 220, 151, 255 }, { 124, 156, 255, 255 },
+                                        { 255, 122, 224, 255 } };
+    return &c[rarity < 0 ? 0 : (rarity > 3 ? 3 : rarity)];
+}
+
+static RecompuiResource box(RecompuiContext c, RecompuiResource parent, int row, const RecompuiColor* bg, float radius,
+                            float pad, float gap) {
+    RecompuiResource e = recompui_create_element(c, parent);
+    recompui_set_display(e, DISPLAY_FLEX);
+    recompui_set_flex_direction(e, row ? FLEX_DIRECTION_ROW : FLEX_DIRECTION_COLUMN);
+    if (bg != 0) {
+        recompui_set_background_color(e, bg);
+    }
+    if (radius > 0) {
+        recompui_set_border_radius(e, PX(radius), UNIT_DP);
+    }
+    if (pad > 0) {
+        recompui_set_padding(e, PX(pad), UNIT_DP);
+    }
+    if (gap > 0) {
+        recompui_set_gap(e, PX(gap), UNIT_DP);
+    }
+    return e;
+}
+
+static void size(RecompuiResource e, float w, float h) {
+    if (w >= 0) {
+        recompui_set_width(e, PX(w), UNIT_DP);
+    }
+    if (h >= 0) {
+        recompui_set_height(e, PX(h), UNIT_DP);
+    }
+}
+
+static void outline(RecompuiResource e, const RecompuiColor* col, float w) {
+    recompui_set_border_width(e, PX(w), UNIT_DP);
+    recompui_set_border_color(e, col);
+}
+
+static RecompuiResource text(RecompuiContext c, RecompuiResource parent, const char* s, float px,
+                             const RecompuiColor* col) {
+    RecompuiResource e = recompui_create_label(c, parent, s, LABELSTYLE_NORMAL);
+    recompui_set_font_size(e, PX(px), UNIT_DP);
+    recompui_set_color(e, col);
+    recompui_set_font_weight(e, 700);
+    recompui_set_margin(e, 0.0f, UNIT_DP);
+    return e;
+}
+
+static RecompuiResource button(RecompuiContext c, RecompuiResource parent, const char* s, int primary, int act, int arg,
+                               float w, float h) {
+    RecompuiResource e = recompui_create_button(c, parent, s, primary ? BUTTONSTYLE_PRIMARY : BUTTONSTYLE_SECONDARY);
+    size(e, w, h);
+    if (sBtnCount < MAX_BTNS) {
+        sBtns[sBtnCount].act = act;
+        sBtns[sBtnCount].arg = arg;
+        recompui_register_callback(e, on_click, &sBtns[sBtnCount]);
+        sBtnCount++;
+    }
+    return e;
+}
+
+static void spacer(RecompuiContext c, RecompuiResource parent) {
+    RecompuiResource e = recompui_create_element(c, parent);
+    recompui_set_flex_grow(e, 1.0f);
+}
+
+/* ---- string helpers ---- */
+
+#define BUF 128
+
+static void num(char* b, int v) {
+    b[0] = 0;
+    od_cat_int(b, BUF, v);
+}
+
+/* label "TITLE" over a big value */
+static void stat(RecompuiContext c, RecompuiResource parent, const char* label, const char* value,
+                 const RecompuiColor* col, float vpx) {
+    RecompuiResource b = box(c, parent, 0, 0, 0, 0, 2);
+    text(c, b, label, 11, &COL_DIM);
+    text(c, b, value, vpx, col);
+}
+
+static void header_row(RecompuiContext c, RecompuiResource parent, const char* title, const RecompuiColor* tcol) {
+    char b[BUF];
+    RecompuiResource row = box(c, parent, 1, 0, 0, 0, 0);
+    recompui_set_align_items(row, ALIGN_ITEMS_CENTER);
+    text(c, row, title, 36, tcol);
+    spacer(c, row);
+    num(b, gOdRun.credits);
+    stat(c, row, "CREDITS", b, &COL_GOLD, 30);
+}
+
+static void loadout(RecompuiContext c, RecompuiResource parent, int sellable) {
+    char b[BUF];
+    int i;
+    RecompuiResource panel = box(c, parent, 0, &COL_PANEL, 10, 14, 8);
+    RecompuiResource row;
+
+    text(c, panel, "LOADOUT", 12, &COL_DIM);
+    row = box(c, panel, 1, 0, 0, 0, 8);
+    for (i = 0; i < OD_EQUIP_SLOTS; i++) {
+        const OdEquipDef* d = od_equip_def(gOdRun.equip[i].id);
+        RecompuiResource chip = box(c, row, 0, &COL_PANEL2, 6, 8, 2);
+        size(chip, 290, -1);
+        outline(chip, rarity_color(d->rarity), 1);
+        b[0] = 0;
+        od_cat(b, BUF, d->name);
+        text(c, chip, b, 15, &COL_TEXT);
+        b[0] = 0;
+        od_cat(b, BUF, "LEVEL ");
+        od_cat_int(b, BUF, gOdRun.equip[i].level);
+        od_cat(b, BUF, " / ");
+        od_cat_int(b, BUF, d->maxLevel);
+        text(c, chip, b, 12, rarity_color(d->rarity));
+    }
+    row = box(c, panel, 1, 0, 0, 0, 8);
+    for (i = 0; i < OD_PASSIVE_SLOTS; i++) {
+        int id = gOdRun.passive[i];
+        const OdPassiveDef* d = od_passive_def(id);
+        RecompuiResource chip = box(c, row, 0, &COL_PANEL2, 6, 8, 2);
+        size(chip, 226, -1);
+        outline(chip, id ? rarity_color(d->rarity) : &COL_LINE, 1);
+        text(c, chip, id ? d->name : "Empty slot", 14, id ? &COL_TEXT : &COL_DIM);
+        if (sellable && id) {
+            b[0] = 0;
+            od_cat(b, BUF, "SELL +");
+            od_cat_int(b, BUF, od_rarity_base_price(d->rarity) / 2);
+            button(c, chip, b, 0, OD_ACT_SELL, i, -1, 26);
+        } else if (id) {
+            text(c, chip, od_rarity_name(d->rarity), 11, rarity_color(d->rarity));
+        }
+    }
+}
+
+/* ---- screens ---- */
+
+static void build_mode(RecompuiContext c, RecompuiResource body) {
+    char b[BUF];
+    RecompuiResource row;
+    recompui_set_align_items(body, ALIGN_ITEMS_CENTER);
+    recompui_set_justify_content(body, JUSTIFY_CONTENT_CENTER);
+    recompui_set_gap(body, PX(14), UNIT_DP);
+
+    text(c, body, "SCORE-ATTACK ARCADE ROGUELIKE", 14, &COL_CYAN);
+    text(c, body, "STAR FOX 64", 34, &COL_TEXT);
+    text(c, body, "OVERDRIVE", 84, &COL_GOLD);
+    text(c, body, "Hit the target. Build the machine. Don't die.", 16, &COL_DIM);
+    row = box(c, body, 1, 0, 0, 0, 20);
+    recompui_set_margin_top(row, PX(24), UNIT_DP);
+    button(c, row, "NORMAL", 0, OD_ACT_MODE_NORMAL, 0, 260, 56);
+    button(c, row, "OVERDRIVE", 1, OD_ACT_MODE_OVERDRIVE, 0, 260, 56);
+    b[0] = 0;
+    od_cat(b, BUF, "BEST ANTE ");
+    od_cat_int(b, BUF, gOdMeta.bestAnte);
+    od_cat(b, BUF, "   BEST SCORE ");
+    od_cat_int(b, BUF, gOdMeta.bestScore);
+    od_cat(b, BUF, "   RUNS ");
+    od_cat_int(b, BUF, gOdMeta.runsPlayed);
+    text(c, body, b, 14, &COL_DIM);
+}
+
+static void blind_card(RecompuiContext c, RecompuiResource parent, int i) {
+    static const char* const names[3] = { "SMALL BLIND", "BIG BLIND", "BOSS BLIND" };
+    char b[BUF];
+    int state = gOdRun.blindState[i];
+    int isCurrent = (i == gOdRun.current) && state == OD_BLIND_UPCOMING;
+    int boss = i == OD_BLIND_BOSS;
+    const RecompuiColor* accent = boss ? &COL_CRIMSON : (i == 1 ? &COL_GOLD : &COL_CYAN);
+    RecompuiResource card = box(c, parent, 0, isCurrent ? &COL_PANEL2 : &COL_PANEL, 12, 18, 8);
+
+    size(card, 400, 360);
+    outline(card, isCurrent ? accent : &COL_LINE, isCurrent ? 3 : 1);
+    if (!isCurrent) {
+        recompui_set_opacity(card, 0.7f);
+    }
+    text(c, card, names[i], 22, accent);
+    text(c, card, od_stage_name(gOdRun.stage[i]), 30, &COL_TEXT);
+    num(b, gOdRun.target[i]);
+    stat(c, card, "SCORE TARGET", b, &COL_CYAN, 34);
+    b[0] = 0;
+    od_cat(b, BUF, "REWARD  +");
+    od_cat_int(b, BUF, od_blind_reward(i));
+    od_cat(b, BUF, " credits");
+    text(c, card, b, 15, &COL_GOLD);
+    if (boss) {
+        text(c, card, od_boss_cond_name(gOdRun.bossCond), 18, &COL_CRIMSON);
+        text(c, card, od_boss_cond_desc(gOdRun.bossCond), 14, &COL_DIM);
+    }
+    spacer(c, card);
+    if (isCurrent) {
+        button(c, card, "SELECT", 1, OD_ACT_SELECT, 0, -1, 48);
+        if (od_can_skip(&gOdRun)) {
+            b[0] = 0;
+            od_cat(b, BUF, "SKIP   ");
+            od_cat(b, BUF, gOdRun.tag[i] == OD_TAG_CREDITS ? "+6 CREDITS" : "+2 FREE REROLLS");
+            button(c, card, b, 0, OD_ACT_SKIP, 0, -1, 40);
+        } else if (boss) {
+            text(c, card, "Boss blinds cannot be skipped.", 13, &COL_DIM);
+        }
+    } else if (state == OD_BLIND_CLEARED) {
+        text(c, card, "CLEARED", 20, &COL_GREEN);
+    } else if (state == OD_BLIND_SKIPPED) {
+        text(c, card, "SKIPPED", 20, &COL_DIM);
+    } else {
+        text(c, card, "UPCOMING", 20, &COL_DIM);
+    }
+}
+
+static void build_blind(RecompuiContext c, RecompuiResource body) {
+    char b[BUF];
+    RecompuiResource row;
+    int i;
+
+    b[0] = 0;
+    if (gOdRun.endless) {
+        od_cat(b, BUF, "ENDLESS ANTE ");
+    } else {
+        od_cat(b, BUF, "ANTE ");
+    }
+    od_cat_int(b, BUF, gOdRun.ante);
+    if (!gOdRun.endless) {
+        od_cat(b, BUF, " / ");
+        od_cat_int(b, BUF, OD_ANTES_BEFORE_ENDLESS);
+    }
+    header_row(c, body, b, &COL_GOLD);
+    recompui_set_gap(body, PX(14), UNIT_DP);
+
+    row = box(c, body, 1, 0, 0, 0, 24);
+    recompui_set_justify_content(row, JUSTIFY_CONTENT_CENTER);
+    for (i = 0; i < OD_BLINDS_PER_ANTE; i++) {
+        blind_card(c, row, i);
+    }
+    loadout(c, body, 0);
+    num(b, gOdRun.runScore);
+    {
+        char t[BUF];
+        t[0] = 0;
+        od_cat(t, BUF, "RUN SCORE ");
+        od_cat(t, BUF, b);
+        text(c, body, t, 14, &COL_DIM);
+    }
+}
+
+static void build_cashout(RecompuiContext c, RecompuiResource body) {
+    char b[BUF];
+    char t[BUF];
+    RecompuiResource panel;
+    const OdCashout* cash = &gOdRun.cash;
+    const OdLive* L = &gOdRun.live;
+
+    recompui_set_align_items(body, ALIGN_ITEMS_CENTER);
+    recompui_set_justify_content(body, JUSTIFY_CONTENT_CENTER);
+    recompui_set_gap(body, PX(16), UNIT_DP);
+
+    text(c, body, "BLIND CLEARED", 56, &COL_GREEN);
+    t[0] = 0;
+    num(b, L->score);
+    od_cat(t, BUF, "SCORE ");
+    od_cat(t, BUF, b);
+    od_cat(t, BUF, "   /   TARGET ");
+    od_cat_int(t, BUF, gOdRun.target[gOdRun.current]);
+    text(c, body, t, 24, &COL_CYAN);
+    t[0] = 0;
+    od_cat(t, BUF, "Combat ");
+    od_cat_int(t, BUF, L->scoreCombat);
+    od_cat(t, BUF, "    Skill ");
+    od_cat_int(t, BUF, L->scoreSkill);
+    od_cat(t, BUF, "    Objective ");
+    od_cat_int(t, BUF, L->scoreObjective);
+    od_cat(t, BUF, "    Best combo ");
+    od_cat_int(t, BUF, L->bestCombo);
+    text(c, body, t, 14, &COL_DIM);
+
+    panel = box(c, body, 0, &COL_PANEL, 12, 20, 8);
+    size(panel, 460, -1);
+    outline(panel, &COL_LINE, 1);
+    {
+        const char* labels[4] = { "Blind reward", "Interest", "Overflow bonus", "Salvage Contract" };
+        int vals[4];
+        int i;
+        vals[0] = cash->reward;
+        vals[1] = cash->interest;
+        vals[2] = cash->overflow;
+        vals[3] = cash->salvage;
+        for (i = 0; i < 4; i++) {
+            RecompuiResource r;
+            if (i == 3 && vals[i] == 0) {
+                continue;
+            }
+            r = box(c, panel, 1, 0, 0, 0, 0);
+            text(c, r, labels[i], 18, &COL_TEXT);
+            spacer(c, r);
+            b[0] = 0;
+            od_cat(b, BUF, "+");
+            od_cat_int(b, BUF, vals[i]);
+            text(c, r, b, 18, &COL_GOLD);
+        }
+        {
+            RecompuiResource r = box(c, panel, 1, 0, 0, 0, 0);
+            recompui_set_margin_top(r, PX(8), UNIT_DP);
+            text(c, r, "TOTAL", 22, &COL_TEXT);
+            spacer(c, r);
+            b[0] = 0;
+            od_cat(b, BUF, "+");
+            od_cat_int(b, BUF, cash->total);
+            text(c, r, b, 26, &COL_GOLD);
+        }
+    }
+    button(c, body, "TO THE SHOP", 1, OD_ACT_CASH_CONTINUE, 0, 300, 52);
+}
+
+static void shop_card(RecompuiContext c, RecompuiResource parent, int i) {
+    char b[BUF];
+    const OdShopItem* it = &gOdRun.shop[i];
+    RecompuiResource card = box(c, parent, 0, &COL_PANEL, 12, 16, 6);
+    const char* name;
+    const char* desc;
+    int rarity;
+    int price;
+    int canBuy;
+
+    size(card, 296, 300);
+    if (it->id == 0) {
+        outline(card, &COL_LINE, 1);
+        text(c, card, "SOLD OUT", 20, &COL_DIM);
+        return;
+    }
+    if (it->isPassive) {
+        const OdPassiveDef* d = od_passive_def(it->id);
+        name = d->name;
+        desc = d->desc;
+        rarity = d->rarity;
+    } else {
+        const OdEquipDef* d = od_equip_def(it->id);
+        name = d->name;
+        desc = d->desc;
+        rarity = d->rarity;
+    }
+    price = od_shop_item_price(&gOdRun, it);
+    outline(card, rarity_color(rarity), it->sold ? 1 : 2);
+    if (it->sold) {
+        recompui_set_opacity(card, 0.45f);
+    }
+    text(c, card, od_rarity_name(rarity), 11, rarity_color(rarity));
+    text(c, card, name, 22, &COL_TEXT);
+    text(c, card, it->isPassive ? "PASSIVE" : "EQUIPMENT", 11, &COL_DIM);
+    text(c, card, desc, 14, &COL_TEXT);
+    if (!it->isPassive) {
+        b[0] = 0;
+        if (it->isUpgrade) {
+            od_cat(b, BUF, "UPGRADE TO LEVEL ");
+            od_cat_int(b, BUF, od_equip_level(&gOdRun, it->id) + 1);
+            text(c, card, b, 13, &COL_GREEN);
+        } else if (it->replaces) {
+            od_cat(b, BUF, "REPLACES ");
+            od_cat(b, BUF, od_equip_def(gOdRun.equip[od_equip_def(it->id)->slot].id)->name);
+            text(c, card, b, 13, &COL_RED);
+        }
+    }
+    spacer(c, card);
+    if (it->sold) {
+        text(c, card, "SOLD", 20, &COL_DIM);
+        return;
+    }
+    canBuy = gOdRun.credits >= price && (!it->isPassive || od_free_passive_slot(&gOdRun) >= 0);
+    b[0] = 0;
+    if (it->isPassive && od_free_passive_slot(&gOdRun) < 0) {
+        od_cat(b, BUF, "PASSIVE SLOTS FULL");
+    } else if (gOdRun.credits < price) {
+        od_cat(b, BUF, "NEED ");
+        od_cat_int(b, BUF, price);
+    } else {
+        od_cat(b, BUF, "BUY  ");
+        od_cat_int(b, BUF, price);
+    }
+    if (canBuy) {
+        button(c, card, b, 1, OD_ACT_BUY, i, -1, 44);
+    } else {
+        RecompuiResource dis = text(c, card, b, 16, &COL_DIM);
+        (void) dis;
+    }
+}
+
+static void build_shop(RecompuiContext c, RecompuiResource body) {
+    char b[BUF];
+    RecompuiResource row;
+    int i;
+
+    header_row(c, body, "SHOP", &COL_GOLD);
+    recompui_set_gap(body, PX(14), UNIT_DP);
+    row = box(c, body, 1, 0, 0, 0, 16);
+    recompui_set_justify_content(row, JUSTIFY_CONTENT_CENTER);
+    for (i = 0; i < OD_SHOP_SIZE; i++) {
+        shop_card(c, row, i);
+    }
+    loadout(c, body, 1);
+    row = box(c, body, 1, 0, 0, 0, 16);
+    recompui_set_justify_content(row, JUSTIFY_CONTENT_CENTER);
+    b[0] = 0;
+    if (gOdRun.freeRerolls > 0) {
+        od_cat(b, BUF, "REROLL  (FREE x");
+        od_cat_int(b, BUF, gOdRun.freeRerolls);
+        od_cat(b, BUF, ")");
+    } else {
+        od_cat(b, BUF, "REROLL  ");
+        od_cat_int(b, BUF, gOdRun.rerollCost);
+    }
+    button(c, row, b, 0, OD_ACT_REROLL, 0, 300, 48);
+    button(c, row, "NEXT BLIND", 1, OD_ACT_LEAVE, 0, 300, 48);
+}
+
+static void build_over(RecompuiContext c, RecompuiResource body) {
+    char b[BUF];
+    int i;
+    RecompuiResource panel;
+    RecompuiResource row;
+
+    recompui_set_align_items(body, ALIGN_ITEMS_CENTER);
+    recompui_set_justify_content(body, JUSTIFY_CONTENT_CENTER);
+    recompui_set_gap(body, PX(14), UNIT_DP);
+
+    text(c, body, "RUN OVER", 64, &COL_CRIMSON);
+    text(c, body, gOdRun.overReason == OD_OVER_DIED ? "Your Arwing was destroyed." : "You missed the score target.", 20,
+         &COL_DIM);
+
+    panel = box(c, body, 0, &COL_PANEL, 12, 20, 8);
+    size(panel, 520, -1);
+    outline(panel, &COL_LINE, 1);
+    {
+        const char* labels[5] = { "Ante reached", "Blinds cleared", "Run score", "Best combo", "Credits earned" };
+        int vals[5];
+        vals[0] = gOdRun.ante;
+        vals[1] = gOdRun.blindsCleared;
+        vals[2] = gOdRun.runScore;
+        vals[3] = gOdRun.bestCombo;
+        vals[4] = gOdRun.creditsEarned;
+        for (i = 0; i < 5; i++) {
+            row = box(c, panel, 1, 0, 0, 0, 0);
+            text(c, row, labels[i], 18, &COL_TEXT);
+            spacer(c, row);
+            num(b, vals[i]);
+            text(c, row, b, 20, i == 2 ? &COL_CYAN : &COL_GOLD);
+        }
+    }
+    if (gOdMeta.numNewEquip + gOdMeta.numNewPassive > 0) {
+        text(c, body, "NEW UNLOCKS", 16, &COL_GREEN);
+        for (i = 0; i < gOdMeta.numNewEquip; i++) {
+            text(c, body, od_equip_def(gOdMeta.newUnlockEquip[i])->name, 16, &COL_TEXT);
+        }
+        for (i = 0; i < gOdMeta.numNewPassive; i++) {
+            text(c, body, od_passive_def(gOdMeta.newUnlockPassive[i])->name, 16, &COL_TEXT);
+        }
+    }
+    row = box(c, body, 1, 0, 0, 0, 20);
+    recompui_set_margin_top(row, PX(12), UNIT_DP);
+    button(c, row, "NEW RUN", 1, OD_ACT_NEW_RUN, 0, 240, 52);
+    button(c, row, "MODE SELECT", 0, OD_ACT_MODE_SELECT, 0, 240, 52);
+}
+
+/* ---- public ---- */
+
+void od_ui_show_screen(int screen) {
+    RecompuiResource root;
+    if (sMenuCtx == RECOMPUI_NULL_CONTEXT) {
+        return;
+    }
+    if (screen == OD_SCREEN_NONE) {
+        if (sMenuVisible) {
+            recompui_hide_context(sMenuCtx);
+            recompui_set_context_captures_input(sMenuCtx, 0);
+            recompui_set_context_captures_mouse(sMenuCtx, 0);
+            sMenuVisible = 0;
+        }
+        return;
+    }
+    root = recompui_context_root(sMenuCtx);
+    recompui_open_context(sMenuCtx);
+    if (sMenuBody != RECOMPUI_NULL_RESOURCE) {
+        recompui_destroy_element(root, sMenuBody);
+    }
+    sBtnCount = 0;
+    sMenuBody = box(sMenuCtx, root, 0, 0, 0, 0, 0);
+    recompui_set_width(sMenuBody, 100.0f, UNIT_PERCENT);
+    recompui_set_height(sMenuBody, 100.0f, UNIT_PERCENT);
+    recompui_set_padding(sMenuBody, PX(36), UNIT_DP);
+    switch (screen) {
+        case OD_SCREEN_MODE:
+            build_mode(sMenuCtx, sMenuBody);
+            break;
+        case OD_SCREEN_BLIND:
+            build_blind(sMenuCtx, sMenuBody);
+            break;
+        case OD_SCREEN_CASHOUT:
+            build_cashout(sMenuCtx, sMenuBody);
+            break;
+        case OD_SCREEN_SHOP:
+            build_shop(sMenuCtx, sMenuBody);
+            break;
+        case OD_SCREEN_OVER:
+            build_over(sMenuCtx, sMenuBody);
+            break;
+    }
+    recompui_close_context(sMenuCtx);
+    if (!sMenuVisible) {
+        recompui_show_context(sMenuCtx);
+        recompui_set_context_captures_input(sMenuCtx, 1);
+        recompui_set_context_captures_mouse(sMenuCtx, 1);
+        sMenuVisible = 1;
+    }
+}
+
+void od_ui_hud_show(int show) {
+    if (sHudCtx == RECOMPUI_NULL_CONTEXT || show == sHudVisible) {
+        return;
+    }
+    if (show) {
+        int i;
+        for (i = 0; i < 8; i++) {
+            sHudSig[i] = -1;
+        }
+        recompui_show_context(sHudCtx);
+    } else {
+        recompui_hide_context(sHudCtx);
+    }
+    sHudVisible = show;
+}
+
+void od_ui_hud_update(void) {
+    const OdRun* r = &gOdRun;
+    int sig[8];
+    char b[BUF];
+    char t[BUF];
+    int i;
+    int changed = 0;
+    static const char* const kinds[3] = { "SMALL BLIND", "BIG BLIND", "BOSS BLIND" };
+
+    if (!sHudVisible || sHudCtx == RECOMPUI_NULL_CONTEXT) {
+        return;
+    }
+    sig[0] = r->live.score;
+    sig[1] = od_hud_chips(r);
+    sig[2] = od_hud_mult_x100(r);
+    sig[3] = r->live.combo;
+    sig[4] = r->credits;
+    sig[5] = r->current;
+    sig[6] = r->target[r->current];
+    sig[7] = r->ante;
+    for (i = 0; i < 8; i++) {
+        if (sig[i] != sHudSig[i]) {
+            changed = 1;
+        }
+        sHudSig[i] = sig[i];
+    }
+    if (!changed) {
+        return;
+    }
+    recompui_open_context(sHudCtx);
+
+    t[0] = 0;
+    od_cat(t, BUF, "ANTE ");
+    od_cat_int(t, BUF, r->ante);
+    od_cat(t, BUF, "  ");
+    od_cat(t, BUF, kinds[od_current_blind_kind(r)]);
+    recompui_set_text(sHudBlind, t);
+
+    t[0] = 0;
+    num(b, r->live.score);
+    od_cat(t, BUF, b);
+    od_cat(t, BUF, " / ");
+    od_cat_int(t, BUF, r->target[r->current]);
+    recompui_set_text(sHudScore, t);
+    recompui_set_color(sHudScore, r->live.targetReached ? &COL_GREEN : &COL_CYAN);
+
+    t[0] = 0;
+    od_cat_int(t, BUF, od_hud_chips(r));
+    od_cat(t, BUF, "  x  ");
+    od_cat_fixed2(t, BUF, od_hud_mult_x100(r));
+    recompui_set_text(sHudMath, t);
+
+    t[0] = 0;
+    od_cat(t, BUF, "COMBO ");
+    od_cat_int(t, BUF, r->live.combo);
+    recompui_set_text(sHudCombo, t);
+
+    t[0] = 0;
+    od_cat(t, BUF, "CREDITS ");
+    od_cat_int(t, BUF, r->credits);
+    recompui_set_text(sHudCredits, t);
+
+    recompui_close_context(sHudCtx);
+}
+
+void od_ui_init(void) {
+    RecompuiResource root;
+    RecompuiResource panel;
+
+    /* Menu context: opaque, full screen. */
+    sMenuCtx = recompui_create_context();
+    recompui_open_context(sMenuCtx);
+    root = recompui_context_root(sMenuCtx);
+    recompui_set_display(root, DISPLAY_FLEX);
+    recompui_set_flex_direction(root, FLEX_DIRECTION_COLUMN);
+    recompui_set_width(root, 100.0f, UNIT_PERCENT);
+    recompui_set_height(root, 100.0f, UNIT_PERCENT);
+    recompui_set_background_color(root, &COL_BG);
+    recompui_close_context(sMenuCtx);
+    recompui_hide_context(sMenuCtx);
+
+    /* HUD context: transparent, never captures input. */
+    sHudCtx = recompui_create_context();
+    recompui_open_context(sHudCtx);
+    root = recompui_context_root(sHudCtx);
+    recompui_set_display(root, DISPLAY_FLEX);
+    recompui_set_width(root, 100.0f, UNIT_PERCENT);
+    recompui_set_height(root, 100.0f, UNIT_PERCENT);
+    recompui_set_background_color(root, &COL_CLEAR);
+    panel = box(sHudCtx, root, 0, &COL_HUD, 8, 10, 2);
+    recompui_set_position(panel, POSITION_ABSOLUTE);
+    recompui_set_left(panel, PX(24), UNIT_DP);
+    recompui_set_bottom(panel, PX(24), UNIT_DP);
+    outline(panel, &COL_LINE, 1);
+    sHudBlind = text(sHudCtx, panel, "", 12, &COL_DIM);
+    sHudScore = text(sHudCtx, panel, "", 20, &COL_CYAN);
+    sHudMath = text(sHudCtx, panel, "", 24, &COL_RED);
+    sHudCombo = text(sHudCtx, panel, "", 14, &COL_TEXT);
+    sHudCredits = text(sHudCtx, panel, "", 14, &COL_GOLD);
+    recompui_close_context(sHudCtx);
+    recompui_hide_context(sHudCtx);
+    recompui_set_context_captures_input(sHudCtx, 0);
+    recompui_set_context_captures_mouse(sHudCtx, 0);
+}

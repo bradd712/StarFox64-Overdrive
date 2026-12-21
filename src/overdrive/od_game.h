@@ -1,0 +1,46 @@
+#ifndef OD_GAME_H
+#define OD_GAME_H
+
+#include "od.h"
+
+/* Shared between od_game.c (game hooks) and od_ui.c (RmlUi screens). */
+
+typedef enum { OD_MODE_UNSET, OD_MODE_NORMAL, OD_MODE_OVERDRIVE } OdMode;
+
+typedef enum {
+    OD_SCREEN_NONE,
+    OD_SCREEN_MODE,
+    OD_SCREEN_BLIND,
+    OD_SCREEN_CASHOUT,
+    OD_SCREEN_SHOP,
+    OD_SCREEN_OVER
+} OdScreen;
+
+typedef enum {
+    OD_ACT_NONE,
+    OD_ACT_MODE_NORMAL,
+    OD_ACT_MODE_OVERDRIVE,
+    OD_ACT_SELECT,
+    OD_ACT_SKIP,
+    OD_ACT_CASH_CONTINUE,
+    OD_ACT_BUY,
+    OD_ACT_REROLL,
+    OD_ACT_SELL,
+    OD_ACT_LEAVE,
+    OD_ACT_NEW_RUN,
+    OD_ACT_MODE_SELECT
+} OdAction;
+
+extern OdRun gOdRun;
+extern OdMeta gOdMeta;
+
+/* Called from UI click callbacks (possibly off the game thread). Applied on the game thread next frame. */
+void od_post_action(int action, int arg);
+
+/* od_ui.c */
+void od_ui_init(void);
+void od_ui_show_screen(int screen);  /* rebuilds the menu context for this screen (OD_SCREEN_NONE hides it) */
+void od_ui_hud_show(int show);
+void od_ui_hud_update(void);         /* refreshes HUD text if the numbers changed */
+
+#endif

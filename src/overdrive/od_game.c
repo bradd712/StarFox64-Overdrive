@@ -1,0 +1,293 @@
+#include "modding.h"
+#include "recomputils.h"
+#include "recompconfig.h"
+
+#include "context.h"
+#include "sf64thread.h"
+#include "sf64player.h"
+
+#include "od_game.h"
+
+/*
+ * Game glue for Star Fox 64: Overdrive.
+ *
+ * The OverDrive "hub" is the game's own GSTATE_MAP covered by an opaque, input-capturing UI. Stages are started by
+ * setting gNextLevel / gNextGameState exactly like the map does, and every stage ends by the game asking for
+ * GSTATE_MAP (cleared) or GSTATE_GAME_OVER (died); we intercept that in Game_SetGameState and hand it to the run core.
+ */
+
+OdRun gOdRun;
+OdMeta gOdMeta;
+
+static int sMode = OD_MODE_UNSET;
+static int sShownScreen = -1;
+static int sUiDirty = 1;
+static int sAwaitStart = 0;  /* we asked for a PLAY transition and it has not happened yet */
+static int sNeedLoadout = 0; /* apply loadout on the first live frame of the stage */
+static int sRunCounter = 0;
+
+/* per-stage sampling baselines */
+static int sLastHit;
+static int sLastShields;
+static int sLastBombs;
+static int sHitCooldown;
+
+/* ---- action mailbox (UI callbacks -> game thread) ---- */
+#define OD_MAILBOX_SIZE 16
+static volatile int sMailAct[OD_MAILBOX_SIZE];
+static volatile int sMailArg[OD_MAILBOX_SIZE];
+static volatile int sMailHead; /* written by the producer */
+static volatile int sMailTail; /* written by the game thread */
+
+void od_post_action(int action, int arg) {
+    int head = sMailHead;
+    int next = (head + 1) % OD_MAILBOX_SIZE;
+    if (next == sMailTail) {
+        return; /* full: drop the click */
+    }
+    sMailAct[head] = action;
+    sMailArg[head] = arg;
+    sMailHead = next;
+}
+
+/* ---- helpers ---- */
+
+static void start_run(void) {
+    sRunCounter++;
+    od_run_start(&gOdRun, &gOdMeta, (unsigned int) gGameFrameCount * 2654435761u + (unsigned int) sRunCounter * 40503u);
+}
+
+static void begin_stage(int level) {
+    gNextLevel = level;
+    gNextLevelPhase = 0;
+    gNextGameState = GSTATE_PLAY;
+    gHitCount = 0;
+    gSavedHitCount = 0;
+    sAwaitStart = 1;
+    sNeedLoadout = 1;
+    sHitCooldown = 0;
+}
+
+static void apply_action(int act, int arg) {
+    int level;
+    switch (act) {
+        case OD_ACT_MODE_NORMAL:
+            sMode = OD_MODE_NORMAL;
+            break;
+        case OD_ACT_MODE_OVERDRIVE:
+            sMode = OD_MODE_OVERDRIVE;
+            start_run();
+            break;
+        case OD_ACT_SELECT:
+            if (sMode == OD_MODE_OVERDRIVE && od_select_blind(&gOdRun, &level)) {
+                begin_stage(level);
+            }
+            break;
+        case OD_ACT_SKIP:
+            od_skip_blind(&gOdRun);
+            break;
+        case OD_ACT_CASH_CONTINUE:
+            od_cashout_continue(&gOdRun);
+            break;
+        case OD_ACT_BUY:
+            od_shop_buy(&gOdRun, arg);
+            break;
+        case OD_ACT_REROLL:
+            od_shop_reroll(&gOdRun);
+            break;
+        case OD_ACT_SELL:
+            od_sell_passive(&gOdRun, arg);
+            break;
+        case OD_ACT_LEAVE:
+            od_shop_leave(&gOdRun);
+            break;
+        case OD_ACT_NEW_RUN:
+            if (sMode == OD_MODE_OVERDRIVE) {
+                start_run();
+            }
+            break;
+        case OD_ACT_MODE_SELECT:
+            sMode = OD_MODE_UNSET;
+            gOdRun.phase = OD_PHASE_IDLE;
+            break;
+        default:
+            break;
+    }
+    sUiDirty = 1;
+}
+
+static int wanted_screen(void) {
+    if (gGameState != GSTATE_MAP) {
+        return OD_SCREEN_NONE;
+    }
+    if (sMode == OD_MODE_UNSET) {
+        return OD_SCREEN_MODE;
+    }
+    if (sMode != OD_MODE_OVERDRIVE) {
+        return OD_SCREEN_NONE;
+    }
+    switch (gOdRun.phase) {
+        case OD_PHASE_BLIND_SELECT:
+            return OD_SCREEN_BLIND;
+        case OD_PHASE_CASHOUT:
+            return OD_SCREEN_CASHOUT;
+        case OD_PHASE_SHOP:
+            return OD_SCREEN_SHOP;
+        case OD_PHASE_RUN_OVER:
+            return OD_SCREEN_OVER;
+        default:
+            return OD_SCREEN_NONE;
+    }
+}
+
+static int in_stage(void) {
+    return sMode == OD_MODE_OVERDRIVE && gOdRun.phase == OD_PHASE_STAGE;
+}
+
+/* ---- hooks ---- */
+
+/* Runs before Game_Update: apply UI actions, keep the UI in sync, and stop the map reacting to the pad. */
+RECOMP_HOOK("Game_Update") void od_on_game_update_pre(void) {
+    int want;
+
+    while (sMailTail != sMailHead) {
+        int t = sMailTail;
+        int act = sMailAct[t];
+        int arg = sMailArg[t];
+        sMailTail = (t + 1) % OD_MAILBOX_SIZE;
+        apply_action(act, arg);
+    }
+
+    /* soft reset / back to title: drop the mode so the select screen shows again next time */
+    if (gGameState == GSTATE_TITLE || gGameState == GSTATE_INIT) {
+        if (sMode != OD_MODE_UNSET) {
+            sMode = OD_MODE_UNSET;
+            gOdRun.phase = OD_PHASE_IDLE;
+            sUiDirty = 1;
+        }
+    }
+
+    want = wanted_screen();
+    if (want != sShownScreen || sUiDirty) {
+        od_ui_show_screen(want);
+        sShownScreen = want;
+        sUiDirty = 0;
+    }
+    if (sShownScreen != OD_SCREEN_NONE) {
+        /* the hub is a menu on top of the map: keep the game's map from seeing button presses */
+        gControllerPress[0].button = 0;
+        gControllerHold[0].button = 0;
+    }
+}
+
+/* Runs before Game_SetGameState: a stage ending is the game asking to leave GSTATE_PLAY. */
+RECOMP_HOOK("Game_SetGameState") void od_on_set_state_pre(void) {
+    if (!in_stage() || gNextGameState == GSTATE_NONE) {
+        return;
+    }
+    if (sAwaitStart && gNextGameState == GSTATE_PLAY) {
+        return; /* this is our own stage start */
+    }
+    switch (gNextGameState) {
+        case GSTATE_GAME_OVER:
+            od_stage_end(&gOdRun, &gOdMeta, 0);
+            gNextGameState = GSTATE_MAP;
+            break;
+        case GSTATE_MAP:
+        case GSTATE_ENDING:
+        case GSTATE_PLAY: /* level chains such as Venom -> Andross: the blind is cleared */
+            od_stage_end(&gOdRun, &gOdMeta, 1);
+            gNextGameState = GSTATE_MAP;
+            break;
+        default: /* title / menu: abandon OverDrive */
+            sMode = OD_MODE_UNSET;
+            gOdRun.phase = OD_PHASE_IDLE;
+            break;
+    }
+    od_ui_hud_show(0);
+    sUiDirty = 1;
+}
+
+RECOMP_HOOK_RETURN("Game_SetGameState") void od_on_set_state_post(void) {
+    if (sAwaitStart && gGameState == GSTATE_PLAY) {
+        sAwaitStart = 0;
+        /* NOTE: gCsWasNotSkipped (the game's "skip intro cutscene" flag) is not exported by Starfox64RecompSyms, so
+         * level intros still play. Revisit if the symbol gets added. */
+        od_ui_hud_show(1);
+    }
+}
+
+/* Runs after Game_Update: sample the game, feed the run core, apply the loadout. */
+RECOMP_HOOK_RETURN("Game_Update") void od_on_game_update_post(void) {
+    Player* pl;
+    int bombs;
+    int shields;
+    int dHit;
+
+    if (!in_stage() || gGameState != GSTATE_PLAY || gPlayState != PLAY_UPDATE) {
+        return;
+    }
+    pl = &gPlayer[0];
+
+    if (sNeedLoadout) {
+        sNeedLoadout = 0;
+        gBombCount[0] = od_start_bombs(&gOdRun);
+        gLaserStrength[0] = od_wanted_laser(&gOdRun);
+        sLastHit = gHitCount;
+        sLastShields = pl->shields;
+        sLastBombs = gBombCount[0];
+    }
+
+    /* one life only: a death ends the run */
+    gLifeCount[0] = 0;
+    gLaserStrength[0] = od_wanted_laser(&gOdRun);
+    if (!od_bombs_allowed(&gOdRun)) {
+        gBombCount[0] = 0;
+    } else if (gBombCount[0] > 9) {
+        gBombCount[0] = 9;
+    }
+
+    if (pl->state != PLAYERSTATE_ACTIVE) {
+        sLastHit = gHitCount;
+        sLastShields = pl->shields;
+        sLastBombs = gBombCount[0];
+        od_ui_hud_update();
+        return;
+    }
+
+    od_event_tick(&gOdRun);
+
+    dHit = gHitCount - sLastHit;
+    sLastHit = gHitCount;
+    if (dHit > 0) {
+        od_event_kills(&gOdRun, dHit);
+    }
+
+    bombs = gBombCount[0];
+    if (bombs < sLastBombs) {
+        od_event_bomb_used(&gOdRun);
+    }
+    sLastBombs = bombs;
+
+    if (sHitCooldown > 0) {
+        sHitCooldown--;
+    }
+    shields = pl->shields;
+    if (shields < sLastShields && sHitCooldown == 0) {
+        sHitCooldown = 15; /* one hit per half second: continuous damage (Solar heat) is not a hit per frame */
+        if (od_event_damage(&gOdRun)) {
+            pl->shields = sLastShields; /* Ablative Hull soaked it */
+            shields = sLastShields;
+        }
+    }
+    sLastShields = shields;
+
+    od_ui_hud_update();
+}
+
+RECOMP_CALLBACK("*", recomp_on_init) void od_on_init(void) {
+    od_meta_init(&gOdMeta);
+    od_run_start(&gOdRun, &gOdMeta, 1);
+    gOdRun.phase = OD_PHASE_IDLE;
+    od_ui_init();
+}
