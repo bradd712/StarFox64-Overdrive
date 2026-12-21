@@ -1,0 +1,63 @@
+name: Build mod
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install tools (clang 18 targets MIPS correctly; 19 does not)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang-18 lld-18 make zip cmake ninja-build g++
+          sudo ln -sf /usr/bin/clang-18 /usr/local/bin/clang
+          sudo ln -sf /usr/bin/ld.lld-18 /usr/local/bin/ld.lld
+          clang --version
+
+      - name: Cache RecompModTool
+        id: tool-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/N64Recomp/build/RecompModTool
+          key: recompmodtool-ubuntu24-v1
+
+      - name: Build RecompModTool
+        if: steps.tool-cache.outputs.cache-hit != 'true'
+        run: |
+          git clone --recurse-submodules https://github.com/N64Recomp/N64Recomp.git ~/N64Recomp
+          cd ~/N64Recomp
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --target RecompModTool
+
+      - name: Run tests
+        run: ./tests/run_tests.sh
+
+      - name: Build mod
+        run: |
+          make -j4
+          ~/N64Recomp/build/RecompModTool mod.toml build
+          ls -la build/*.nrm
+
+      - name: Upload mod
+        uses: actions/upload-artifact@v4
+        with:
+          name: StarFox64Overdrive
+          path: build/StarFox64Overdrive.nrm
+
+      - name: Attach to release (tags only)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: build/StarFox64Overdrive.nrm
