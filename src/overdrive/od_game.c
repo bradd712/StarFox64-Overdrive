@@ -37,6 +37,9 @@ static int sIntroInjected; /* we pressed START to skip the intro */      /* the 
 static int sAwaitStart = 0; /* we asked for a PLAY transition and it has not happened yet */
 
 extern u8 sSaveSlotFromLevel[20];
+/* What the map runs right before it launches a level: loads that level's audio banks (instruments/samples).
+ * Venom 1 is the one pool stage with no entry, which is exactly the one stage that had music. */
+extern void Map_LevelStart_AudioSpecSetup(s32 level);
 
 /* per-stage sampling baselines */
 static int sLastHit;
@@ -97,6 +100,9 @@ static void begin_stage(int level) {
                   od_stage_name(level), od_current_blind_kind(&gOdRun), gOdRun.ante, gOdRun.bossCond,
                   gOdRun.target[gOdRun.current]);
     mark_stage_cleared(level);
+    if (recomp_get_config_u32("load_stage_audio") == 0) {
+        Map_LevelStart_AudioSpecSetup(level);
+    }
     gNextLevel = level;
     gNextLevelPhase = 0;
     gNextGameState = GSTATE_PLAY;

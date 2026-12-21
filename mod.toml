@@ -75,3 +75,11 @@ description = "OverDrive: skip each stage's intro cutscene (only works on planet
 type = "Enum"
 options = [ "On", "Off" ]
 default = "On"
+
+[[manifest.config_options]]
+id = "load_stage_audio"
+name = "Load Stage Audio"
+description = "OverDrive: load each stage's audio banks like the map does. Turn off only if it causes problems."
+type = "Enum"
+options = [ "On", "Off" ]
+default = "On"
