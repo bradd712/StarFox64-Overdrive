@@ -67,3 +67,11 @@ description = "Boss blind special rules (No Bombs, Frail Combo, Single Laser...)
 type = "Enum"
 options = [ "On", "Off" ]
 default = "On"
+
+[[manifest.config_options]]
+id = "skip_intros"
+name = "Skip Level Intros"
+description = "OverDrive: skip each stage's intro cutscene (only works on planets you have cleared in your save)."
+type = "Enum"
+options = [ "On", "Off" ]
+default = "On"

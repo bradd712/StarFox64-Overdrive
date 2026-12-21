@@ -40,6 +40,6 @@ RecompModTool mod.toml build      # -> build/StarFox64Overdrive.nrm
 ## Known risks (first things to check in-game)
 1. The hub is the game's own map state covered by an opaque UI; the title -> mode select -> blind select hand-off is unverified.
 2. Stage end is detected by intercepting `Game_SetGameState` (`GSTATE_MAP` = cleared, `GSTATE_GAME_OVER` = died).
-3. Level intro cutscenes still play (the "skip intro" flag is not in the symbol file).
+3. Intro skipping presses START for you, which only works on planets cleared in your save. Stage music after a skip is restored by hand for Solar, Zoness, Area 6, Sector Y and Venom.
 4. UI callbacks may run off the game thread; clicks go through a small mailbox, but this is untested.
 5. Score targets and prices are first guesses, not playtested.

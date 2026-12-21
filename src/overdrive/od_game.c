@@ -5,6 +5,8 @@
 #include "context.h"
 #include "sf64thread.h"
 #include "sf64player.h"
+#include "audioseq_cmd.h"
+#include "bgm.h"
 
 #include "od_game.h"
 
@@ -22,9 +24,18 @@ OdMeta gOdMeta;
 static int sMode = OD_MODE_UNSET;
 static int sShownScreen = -1;
 static int sUiDirty = 1;
-static int sAwaitStart = 0;  /* we asked for a PLAY transition and it has not happened yet */
 static int sNeedLoadout = 0; /* apply loadout on the first live frame of the stage */
 static int sRunCounter = 0;
+
+/* per-stage flags */
+static int sSeenActive;    /* the player has been in control at least once this stage */
+static int sSawDown;       /* the Arwing was destroyed (PLAYERSTATE_DOWN) this stage */
+static int sBgmFixPending; /* we skipped the intro, so make sure the stage music starts */
+
+/* Game functions we call that are not in the headers (both exist in Starfox64RecompSyms). They are what the map
+ * itself runs when you launch a level, which is why we call them instead of setting gNextGameState ourselves. */
+extern void Map_LevelStart_AudioSpecSetup(s32 level);
+extern void Map_PlayLevel(void);
 
 /* per-stage sampling baselines */
 static int sLastHit;
@@ -61,18 +72,31 @@ static void start_run(void) {
     od_run_start(&gOdRun, &gOdMeta, (unsigned int) gGameFrameCount * 2654435761u + (unsigned int) sRunCounter * 40503u);
 }
 
+/*
+ * Launch a stage exactly like the map does. Setting gNextLevel/gNextGameState alone skips things the map does for
+ * us: the per-level audio spec (instrument/sample banks), clearing saved checkpoints from the previous stage
+ * (gSavedObjectLoadIndex / gSavedPathProgress) and the intro-cutscene flag. A stale checkpoint from another level is
+ * a very likely cause of crashes when a different stage is loaded "out of order".
+ */
 static void begin_stage(int level) {
     recomp_printf("[Overdrive] start stage: level=%d (%s) blind=%d ante=%d bossCond=%d target=%d\n", level,
                   od_stage_name(level), od_current_blind_kind(&gOdRun), gOdRun.ante, gOdRun.bossCond,
                   gOdRun.target[gOdRun.current]);
+    gCurrentLevel = level;
     gNextLevel = level;
     gNextLevelPhase = 0;
-    gNextGameState = GSTATE_PLAY;
+    gLevelPhase = 0;
+    Map_LevelStart_AudioSpecSetup(level);
+    Map_PlayLevel(); /* sets GSTATE_PLAY, Play_Setup(), zeroes checkpoints, re-arms the intro */
     gHitCount = 0;
     gSavedHitCount = 0;
-    sAwaitStart = 1;
+    gLifeCount[0] = 0; /* a previous death leaves this at -1, which would read as an instant game over */
     sNeedLoadout = 1;
     sHitCooldown = 0;
+    sSeenActive = 0;
+    sSawDown = 0;
+    sBgmFixPending = 0;
+    od_ui_hud_show(1);
 }
 
 static void apply_action(int act, int arg) {
@@ -178,6 +202,14 @@ RECOMP_HOOK("Game_Update") void od_on_game_update_pre(void) {
         }
     }
 
+    /* Skip the level intro with the game's own START-to-skip path (it only works for planets you have cleared once
+     * in your save; otherwise the intro simply plays, with its normal audio). */
+    if (in_stage() && gGameState == GSTATE_PLAY && gPlayer[0].state == PLAYERSTATE_LEVEL_INTRO &&
+        recomp_get_config_u32("skip_intros") == 0) {
+        gControllerPress[gMainController].button |= START_BUTTON;
+        sBgmFixPending = 1;
+    }
+
     want = wanted_screen();
     if (want != sShownScreen || sUiDirty) {
         if (want != sShownScreen) {
@@ -219,9 +251,6 @@ RECOMP_HOOK("Game_SetGameState") void od_on_set_state_pre(void) {
     if (!in_stage() || gNextGameState == GSTATE_NONE) {
         return;
     }
-    if (sAwaitStart && gNextGameState == GSTATE_PLAY) {
-        return; /* this is our own stage start */
-    }
     switch (gNextGameState) {
         case GSTATE_GAME_OVER:
             recomp_printf("[Overdrive] stage ended: died\n");
@@ -244,13 +273,45 @@ RECOMP_HOOK("Game_SetGameState") void od_on_set_state_pre(void) {
     sUiDirty = 1;
 }
 
-RECOMP_HOOK_RETURN("Game_SetGameState") void od_on_set_state_post(void) {
-    if (sAwaitStart && gGameState == GSTATE_PLAY) {
-        sAwaitStart = 0;
-        /* NOTE: gCsWasNotSkipped (the game's "skip intro cutscene" flag) is not exported by Starfox64RecompSyms, so
-         * level intros still play. Revisit if the symbol gets added. */
-        od_ui_hud_show(1);
+/* BGM that level scripts normally start when the intro ends. After a skipped intro, levels whose environment has no
+ * BGM would be silent, so start it ourselves. */
+static void fix_bgm_after_skip(void) {
+    u16 seq = SEQ_ID_NONE;
+    if (gBgmSeqId != SEQ_ID_NONE) {
+        return; /* Play_Init already started it */
     }
+    switch (gCurrentLevel) {
+        case LEVEL_SOLAR:
+            seq = NA_BGM_STAGE_SO;
+            break;
+        case LEVEL_ZONESS:
+            seq = NA_BGM_STAGE_ZO;
+            break;
+        case LEVEL_AREA_6:
+            seq = NA_BGM_STAGE_A6;
+            break;
+        case LEVEL_SECTOR_Y:
+            seq = NA_BGM_STAGE_SY;
+            break;
+        case LEVEL_VENOM_1:
+            seq = NA_BGM_STAGE_VE1;
+            break;
+        default:
+            break;
+    }
+    if (seq != SEQ_ID_NONE) {
+        recomp_printf("[Overdrive] restoring stage BGM after intro skip (level %d)\n", (int) gCurrentLevel);
+        AUDIO_PLAY_BGM(seq);
+    }
+}
+
+/* Leaving a stage by the pause menu's restart option is not a death. OverDrive turns it into "New Run". */
+static void restart_run(void) {
+    recomp_printf("[Overdrive] stage restart requested: starting a new run\n");
+    start_run();
+    od_ui_hud_show(0);
+    gNextGameState = GSTATE_MAP;
+    sUiDirty = 1;
 }
 
 /* Runs after Game_Update: sample the game, feed the run core, apply the loadout. */
@@ -260,10 +321,38 @@ RECOMP_HOOK_RETURN("Game_Update") void od_on_game_update_post(void) {
     int shields;
     int dHit;
 
-    if (!in_stage() || gGameState != GSTATE_PLAY || gPlayState != PLAY_UPDATE) {
+    if (!in_stage() || gGameState != GSTATE_PLAY) {
         return;
     }
     pl = &gPlayer[0];
+
+    if (pl->state == PLAYERSTATE_DOWN) {
+        sSawDown = 1;
+    }
+    if (pl->state == PLAYERSTATE_ACTIVE && !sSeenActive) {
+        sSeenActive = 1;
+        if (sBgmFixPending) {
+            sBgmFixPending = 0;
+            fix_bgm_after_skip();
+        }
+    }
+
+    /* One life only. Never raise a negative count: the game decrements it on death and on the pause menu's restart,
+     * and "below zero" is how it decides to go to game over. */
+    if (gLifeCount[0] > 0) {
+        gLifeCount[0] = 0;
+    }
+    if (gLifeCount[0] < 0 && !sSawDown && sSeenActive) {
+        restart_run(); /* pause menu -> restart stage */
+        return;
+    }
+    if (gPlayState == PLAY_INIT && sSeenActive) {
+        restart_run(); /* any other attempt to re-run the stage */
+        return;
+    }
+    if (gPlayState != PLAY_UPDATE) {
+        return;
+    }
 
     if (sNeedLoadout) {
         sNeedLoadout = 0;
@@ -274,8 +363,6 @@ RECOMP_HOOK_RETURN("Game_Update") void od_on_game_update_post(void) {
         sLastBombs = gBombCount[0];
     }
 
-    /* one life only: a death ends the run */
-    gLifeCount[0] = 0;
     gLaserStrength[0] = od_wanted_laser(&gOdRun);
     if (!od_bombs_allowed(&gOdRun)) {
         gBombCount[0] = 0;
