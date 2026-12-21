@@ -59,3 +59,11 @@ data_reference_syms_files = [ "Starfox64RecompSyms/sf64.us.rev1.datasyms.toml" ]
 # Additional files to include in the mod.
 additional_files = [ ]
 
+
+[[manifest.config_options]]
+id = "boss_conditions"
+name = "Boss Conditions"
+description = "Boss blind special rules (No Bombs, Frail Combo, Single Laser...). Turn off to test."
+type = "Enum"
+options = [ "On", "Off" ]
+default = "On"

@@ -32,6 +32,10 @@ static int sLastShields;
 static int sLastBombs;
 static int sHitCooldown;
 
+/* menu input: our own edge detection + a short lockout after each screen change */
+static u16 sPrevHold;
+static int sInputLock;
+
 /* ---- action mailbox (UI callbacks -> game thread) ---- */
 #define OD_MAILBOX_SIZE 16
 static volatile int sMailAct[OD_MAILBOX_SIZE];
@@ -58,6 +62,9 @@ static void start_run(void) {
 }
 
 static void begin_stage(int level) {
+    recomp_printf("[Overdrive] start stage: level=%d (%s) blind=%d ante=%d bossCond=%d target=%d\n", level,
+                  od_stage_name(level), od_current_blind_kind(&gOdRun), gOdRun.ante, gOdRun.bossCond,
+                  gOdRun.target[gOdRun.current]);
     gNextLevel = level;
     gNextLevelPhase = 0;
     gNextGameState = GSTATE_PLAY;
@@ -79,6 +86,10 @@ static void apply_action(int act, int arg) {
             start_run();
             break;
         case OD_ACT_SELECT:
+            /* config "Boss Conditions: Off" lets you test whether a crash comes from a boss condition */
+            if (recomp_get_config_u32("boss_conditions") != 0) {
+                gOdRun.bossCond = OD_BOSS_NONE;
+            }
             if (sMode == OD_MODE_OVERDRIVE && od_select_blind(&gOdRun, &level)) {
                 begin_stage(level);
             }
@@ -169,24 +180,37 @@ RECOMP_HOOK("Game_Update") void od_on_game_update_pre(void) {
 
     want = wanted_screen();
     if (want != sShownScreen || sUiDirty) {
+        if (want != sShownScreen) {
+            sInputLock = 12; /* ignore the pad briefly so a held A cannot act on the new screen */
+        }
         od_ui_show_screen(want);
         sShownScreen = want;
         sUiDirty = 0;
     }
-    if (sShownScreen != OD_SCREEN_NONE) {
-        /* the hub is a menu on top of the map: drive it from the pad, then hide the buttons from the game */
-        u16 pressed = gControllerPress[0].button;
-        if (pressed & (CONT_UP | CONT_LEFT)) {
-            od_ui_nav(-1);
+    {
+        u16 hold = gControllerHold[0].button;
+        u16 edge = hold & ~sPrevHold; /* buttons that went down this frame */
+        sPrevHold = hold;
+        if (sShownScreen != OD_SCREEN_NONE) {
+            if (sInputLock > 0) {
+                sInputLock--;
+            } else {
+                if (edge & (CONT_UP | CONT_LEFT)) {
+                    od_ui_nav(-1);
+                }
+                if (edge & (CONT_DOWN | CONT_RIGHT)) {
+                    od_ui_nav(1);
+                }
+                if (edge & (CONT_A | CONT_START)) {
+                    if (od_ui_confirm()) {
+                        sInputLock = 12; /* one action per press, and a breather while the screen rebuilds */
+                    }
+                }
+            }
+            /* keep the map underneath from reacting. Only the press edge is cleared: the game derives presses from
+             * the hold state itself, so touching hold would make it see a fresh press every frame. */
+            gControllerPress[0].button = 0;
         }
-        if (pressed & (CONT_DOWN | CONT_RIGHT)) {
-            od_ui_nav(1);
-        }
-        if (pressed & (CONT_A | CONT_START)) {
-            od_ui_confirm();
-        }
-        gControllerPress[0].button = 0;
-        gControllerHold[0].button = 0;
     }
 }
 
@@ -200,12 +224,14 @@ RECOMP_HOOK("Game_SetGameState") void od_on_set_state_pre(void) {
     }
     switch (gNextGameState) {
         case GSTATE_GAME_OVER:
+            recomp_printf("[Overdrive] stage ended: died\n");
             od_stage_end(&gOdRun, &gOdMeta, 0);
             gNextGameState = GSTATE_MAP;
             break;
         case GSTATE_MAP:
         case GSTATE_ENDING:
         case GSTATE_PLAY: /* level chains such as Venom -> Andross: the blind is cleared */
+            recomp_printf("[Overdrive] stage ended: cleared (next state %d)\n", (int) gNextGameState);
             od_stage_end(&gOdRun, &gOdMeta, 1);
             gNextGameState = GSTATE_MAP;
             break;

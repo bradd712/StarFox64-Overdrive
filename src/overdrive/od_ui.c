@@ -50,6 +50,7 @@ static int sBtnCount;
 static int sNav[MAX_BTNS]; /* indices into sBtns in controller navigation order */
 static int sNavCount;
 static int sSel;
+static int sLastScreen = -1; /* rebuilding the same screen (after a buy) keeps your highlight */
 static int sBuildLate; /* set while building the loadout so its buttons are navigated last */
 
 static void on_click(RecompuiResource resource, const RecompuiEventData* event, void* userdata) {
@@ -545,7 +546,7 @@ static void style_selected(int navIndex, int selected) {
     }
 }
 
-static void build_nav(void) {
+static void build_nav(int keepSel) {
     int i;
     sNavCount = 0;
     for (i = 0; i < sBtnCount; i++) {
@@ -558,8 +559,8 @@ static void build_nav(void) {
             sNav[sNavCount++] = i;
         }
     }
-    sSel = 0;
-    style_selected(0, 1);
+    sSel = (keepSel >= 0 && keepSel < sNavCount) ? keepSel : 0;
+    style_selected(sSel, 1);
 }
 
 void od_ui_nav(int dir) {
@@ -594,6 +595,7 @@ void od_ui_show_screen(int screen) {
         if (sMenuVisible) {
             recompui_hide_context(sMenuCtx);
             sMenuVisible = 0;
+            sLastScreen = -1;
         }
         return;
     }
@@ -629,7 +631,8 @@ void od_ui_show_screen(int screen) {
         RecompuiResource hint = text(sMenuCtx, sMenuBody, "D-PAD  SELECT        A  CONFIRM", 13, &COL_DIM);
         recompui_set_text_align(hint, TEXT_ALIGN_CENTER);
     }
-    build_nav();
+    build_nav(screen == sLastScreen ? sSel : -1);
+    sLastScreen = screen;
     recompui_close_context(sMenuCtx);
     if (!sMenuVisible) {
         recompui_show_context(sMenuCtx);
