@@ -43,6 +43,7 @@ void od_ui_init(void);
 void od_ui_show_screen(int screen);  /* rebuilds the menu context for this screen (OD_SCREEN_NONE hides it) */
 void od_ui_nav(int dir);     /* controller: -1 previous / +1 next button */
 int od_ui_confirm(void);     /* controller: press the highlighted button, returns 1 if one was pressed */
+void od_ui_poll_hover(void); /* mouse hover -> highlight, called once per frame */
 void od_ui_hud_show(int show);
 void od_ui_hud_update(void);         /* refreshes HUD text if the numbers changed */
 

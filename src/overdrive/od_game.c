@@ -274,6 +274,7 @@ RECOMP_HOOK("Game_Update") void od_on_game_update_pre(void) {
         u16 edge = hold & ~sPrevHold; /* buttons that went down this frame */
         sPrevHold = hold;
         if (sShownScreen != OD_SCREEN_NONE) {
+            od_ui_poll_hover();
             if (sInputLock > 0) {
                 sInputLock--;
             } else {

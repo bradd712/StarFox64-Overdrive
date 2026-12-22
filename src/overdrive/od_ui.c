@@ -41,6 +41,9 @@ typedef struct {
     int act;
     int arg;
     int late; /* navigation order: late buttons come after all others (e.g. sell buttons) */
+    int infoKind; /* what the info box shows while this button is highlighted: 0 none, 1 equipment, 2 Flight Card, 3 Upgrade */
+    int infoId;
+    int index; /* position in sBtns */
     RecompuiResource id;
 } BtnData;
 
@@ -52,11 +55,21 @@ static int sNavCount;
 static int sSel;
 static int sLastScreen = -1; /* rebuilding the same screen (after a buy) keeps your highlight */
 static int sBuildLate; /* set while building the loadout so its buttons are navigated last */
+static int sNextInfoKind, sNextInfoId; /* info for the next button() call */
+static volatile int sHoverReq = -1;     /* button index the mouse is over (written by the UI thread, read by the game) */
+static RecompuiResource sInfoName = RECOMPUI_NULL_RESOURCE;
+static RecompuiResource sInfoDesc = RECOMPUI_NULL_RESOURCE;
+static RecompuiResource sInfoKind = RECOMPUI_NULL_RESOURCE;
 
 static void on_click(RecompuiResource resource, const RecompuiEventData* event, void* userdata) {
     BtnData* b = (BtnData*) userdata;
-    if (event->type == UI_EVENT_CLICK && b != 0) {
+    if (b == 0) {
+        return;
+    }
+    if (event->type == UI_EVENT_CLICK) {
         od_post_action(b->act, b->arg);
+    } else if (event->type == UI_EVENT_HOVER && event->data.hover.active) {
+        sHoverReq = b->index; /* handled on the game thread */
     }
 }
 
@@ -120,10 +133,15 @@ static RecompuiResource button(RecompuiContext c, RecompuiResource parent, const
         sBtns[sBtnCount].act = act;
         sBtns[sBtnCount].arg = arg;
         sBtns[sBtnCount].late = sBuildLate;
+        sBtns[sBtnCount].infoKind = sNextInfoKind;
+        sBtns[sBtnCount].infoId = sNextInfoId;
+        sBtns[sBtnCount].index = sBtnCount;
         sBtns[sBtnCount].id = e;
         recompui_register_callback(e, on_click, &sBtns[sBtnCount]);
         sBtnCount++;
     }
+    sNextInfoKind = 0;
+    sNextInfoId = 0;
     return e;
 }
 
@@ -159,69 +177,42 @@ static void header_row(RecompuiContext c, RecompuiResource parent, const char* t
     stat(c, row, "CREDITS", b, &COL_GOLD, 30);
 }
 
-static void loadout(RecompuiContext c, RecompuiResource parent, int sellable) {
+/* One-line summary chip used on the blind screen: fixed height so nothing can overlap. */
+static void chip_line(RecompuiContext c, RecompuiResource row, const char* label, const RecompuiColor* line, float w) {
+    RecompuiResource chip = box(c, row, 1, &COL_PANEL2, 6, 6, 0);
+    size(chip, w, 30);
+    recompui_set_align_items(chip, ALIGN_ITEMS_CENTER);
+    recompui_set_overflow(chip, OVERFLOW_HIDDEN);
+    outline(chip, line, 1);
+    text(c, chip, label, 13, line == &COL_LINE ? &COL_DIM : &COL_TEXT);
+}
+
+static void loadout(RecompuiContext c, RecompuiResource parent) {
     char b[BUF];
     int i;
-    RecompuiResource panel = box(c, parent, 0, &COL_PANEL, 10, 14, 8);
+    RecompuiResource panel = box(c, parent, 0, &COL_PANEL, 10, 10, 6);
     RecompuiResource row;
 
-    row = box(c, panel, 1, 0, 0, 0, 8);
+    row = box(c, panel, 1, 0, 0, 0, 6);
     for (i = 0; i < OD_EQUIP_SLOTS; i++) {
         const OdEquipDef* d = od_equip_def(gOdRun.equip[i].id);
-        RecompuiResource chip = box(c, row, 0, &COL_PANEL2, 6, 8, 2);
-        size(chip, 290, -1);
-        outline(chip, rarity_color(d->rarity), 1);
         b[0] = 0;
         od_cat(b, BUF, d->name);
-        text(c, chip, b, 15, &COL_TEXT);
-        b[0] = 0;
-        od_cat(b, BUF, "LEVEL ");
+        od_cat(b, BUF, "  L");
         od_cat_int(b, BUF, gOdRun.equip[i].level);
-        od_cat(b, BUF, " / ");
-        od_cat_int(b, BUF, d->maxLevel);
-        text(c, chip, b, 12, rarity_color(d->rarity));
+        chip_line(c, row, b, rarity_color(d->rarity), 288);
     }
-    row = box(c, panel, 1, 0, 0, 0, 8);
+    row = box(c, panel, 1, 0, 0, 0, 6);
     for (i = 0; i < OD_PASSIVE_SLOTS; i++) {
         int id = gOdRun.passive[i];
         const OdPassiveDef* d = od_passive_def(id);
-        RecompuiResource chip = box(c, row, 0, &COL_PANEL2, 6, 8, 2);
-        size(chip, 226, -1);
-        outline(chip, id ? rarity_color(d->rarity) : &COL_LINE, 1);
-        text(c, chip, id ? d->name : "Empty slot", 14, id ? &COL_TEXT : &COL_DIM);
-        if (sellable && id) {
-            b[0] = 0;
-            if (od_phantom_ready(&gOdRun, i)) {
-                od_cat(b, BUF, "ACTIVATE");
-            } else {
-                od_cat(b, BUF, "SELL +");
-                od_cat_int(b, BUF, od_rarity_base_price(d->rarity) / 2);
-            }
-            sBuildLate = 1;
-            button(c, chip, b, 0, OD_ACT_SELL, i, -1, 22);
-            sBuildLate = 0;
-        } else if (id) {
-            text(c, chip, od_rarity_name(d->rarity), 11, rarity_color(d->rarity));
-        }
+        chip_line(c, row, id ? d->name : "Empty Flight Card slot", id ? rarity_color(d->rarity) : &COL_LINE, 226);
     }
-    row = box(c, panel, 1, 0, 0, 0, 8);
+    row = box(c, panel, 1, 0, 0, 0, 6);
     for (i = 0; i < OD_MOD_SLOTS; i++) {
         int id = gOdRun.mod[i];
         const OdModDef* d = od_mod_def(id);
-        RecompuiResource chip = box(c, row, 0, &COL_PANEL2, 6, 8, 2);
-        size(chip, 290, -1);
-        outline(chip, id ? rarity_color(d->rarity) : &COL_LINE, 1);
-        text(c, chip, id ? d->name : "Empty upgrade slot", 14, id ? &COL_TEXT : &COL_DIM);
-        if (sellable && id) {
-            b[0] = 0;
-            od_cat(b, BUF, "SELL +");
-            od_cat_int(b, BUF, od_rarity_base_price(d->rarity) / 2);
-            sBuildLate = 1;
-            button(c, chip, b, 0, OD_ACT_SELL_MOD, i, -1, 22);
-            sBuildLate = 0;
-        } else if (id) {
-            text(c, chip, od_rarity_name(d->rarity), 11, rarity_color(d->rarity));
-        }
+        chip_line(c, row, id ? d->name : "Empty Upgrade slot", id ? rarity_color(d->rarity) : &COL_LINE, 288);
     }
 }
 
@@ -261,7 +252,7 @@ static void blind_card(RecompuiContext c, RecompuiResource parent, int i) {
     const RecompuiColor* accent = boss ? &COL_CRIMSON : (i == 1 ? &COL_GOLD : &COL_CYAN);
     RecompuiResource card = box(c, parent, 0, isCurrent ? &COL_PANEL2 : &COL_PANEL, 12, 18, 8);
 
-    size(card, 400, 360);
+    size(card, 400, 320);
     outline(card, isCurrent ? accent : &COL_LINE, isCurrent ? 3 : 1);
     if (!isCurrent) {
         recompui_set_opacity(card, 0.7f);
@@ -323,7 +314,7 @@ static void build_blind(RecompuiContext c, RecompuiResource body) {
     for (i = 0; i < OD_BLINDS_PER_ANTE; i++) {
         blind_card(c, row, i);
     }
-    loadout(c, body, 0);
+    loadout(c, body);
     num(b, gOdRun.runScore);
     {
         char t[BUF];
@@ -410,101 +401,196 @@ static void build_cashout(RecompuiContext c, RecompuiResource body) {
     button(c, body, "TO THE SHOP", 1, OD_ACT_CASH_CONTINUE, 0, 300, 52);
 }
 
+/* ---- shop ---- */
+
+#define SHOP_CARD_W 244
+#define SHOP_CARD_H 226
+#define SHOP_SIDE_W 424
+
 static void shop_card(RecompuiContext c, RecompuiResource parent, int i) {
     char b[BUF];
     const OdShopItem* it = &gOdRun.shop[i];
-    RecompuiResource card = box(c, parent, 0, &COL_PANEL, 12, 16, 6);
+    RecompuiResource card = box(c, parent, 0, &COL_PANEL, 10, 12, 4);
     const char* name;
     const char* desc;
+    const char* kind;
     int rarity;
     int price;
     int canBuy;
+    int noSlot;
 
-    size(card, 184, 240);
+    size(card, SHOP_CARD_W, SHOP_CARD_H);
+    recompui_set_overflow(card, OVERFLOW_HIDDEN);
     if (it->id == 0) {
         outline(card, &COL_LINE, 1);
-        text(c, card, "SOLD OUT", 20, &COL_DIM);
+        text(c, card, "SOLD OUT", 18, &COL_DIM);
         return;
     }
     if (it->isMod) {
         const OdModDef* d = od_mod_def(it->id);
-        name = d->name;
-        desc = d->desc;
-        rarity = d->rarity;
+        name = d->name; desc = d->desc; rarity = d->rarity; kind = "UPGRADE";
     } else if (it->isPassive) {
         const OdPassiveDef* d = od_passive_def(it->id);
-        name = d->name;
-        desc = d->desc;
-        rarity = d->rarity;
+        name = d->name; desc = d->desc; rarity = d->rarity; kind = "FLIGHT CARD";
     } else {
         const OdEquipDef* d = od_equip_def(it->id);
-        name = d->name;
-        desc = d->desc;
-        rarity = d->rarity;
+        name = d->name; desc = d->desc; rarity = d->rarity; kind = "EQUIPMENT";
     }
     price = od_shop_item_price(&gOdRun, it);
     outline(card, rarity_color(rarity), it->sold ? 1 : 2);
     if (it->sold) {
         recompui_set_opacity(card, 0.45f);
     }
-    text(c, card, od_rarity_name(rarity), 11, rarity_color(rarity));
+    b[0] = 0;
+    od_cat(b, BUF, od_rarity_name(rarity));
+    od_cat(b, BUF, "  -  ");
+    od_cat(b, BUF, kind);
+    text(c, card, b, 11, rarity_color(rarity));
     text(c, card, name, 17, &COL_TEXT);
-    text(c, card, it->isMod ? "UPGRADE" : (it->isPassive ? "FLIGHT CARD" : "EQUIPMENT"), 11, &COL_DIM);
-    text(c, card, desc, 12, &COL_TEXT);
+    text(c, card, desc, 12, &COL_DIM);
     if (!it->isPassive && !it->isMod) {
         b[0] = 0;
         if (it->isUpgrade) {
             od_cat(b, BUF, "UPGRADE TO LEVEL ");
             od_cat_int(b, BUF, od_equip_level(&gOdRun, it->id) + 1);
-            text(c, card, b, 13, &COL_GREEN);
+            text(c, card, b, 12, &COL_GREEN);
         } else if (it->replaces) {
             od_cat(b, BUF, "REPLACES ");
             od_cat(b, BUF, od_equip_def(gOdRun.equip[od_equip_def(it->id)->slot].id)->name);
-            text(c, card, b, 13, &COL_RED);
+            text(c, card, b, 12, &COL_RED);
         }
     }
     spacer(c, card);
     if (it->sold) {
-        text(c, card, "SOLD", 20, &COL_DIM);
+        text(c, card, "SOLD", 18, &COL_DIM);
         return;
     }
-    {
-        int noSlot = (it->isPassive && od_free_passive_slot(&gOdRun) < 0) || (it->isMod && od_free_mod_slot(&gOdRun) < 0);
-        canBuy = gOdRun.credits >= price && !noSlot;
-        b[0] = 0;
-        if (noSlot) {
-            od_cat(b, BUF, "SLOTS FULL");
-        } else if (gOdRun.credits < price) {
-            od_cat(b, BUF, "NEED ");
-            od_cat_int(b, BUF, price);
-        } else {
-            od_cat(b, BUF, "BUY  ");
-            od_cat_int(b, BUF, price);
-        }
+    noSlot = (it->isPassive && od_free_passive_slot(&gOdRun) < 0) || (it->isMod && od_free_mod_slot(&gOdRun) < 0);
+    canBuy = gOdRun.credits >= price && !noSlot;
+    b[0] = 0;
+    if (noSlot) {
+        od_cat(b, BUF, "SLOTS FULL");
+    } else if (gOdRun.credits < price) {
+        od_cat(b, BUF, "NEED ");
+        od_cat_int(b, BUF, price);
+    } else {
+        od_cat(b, BUF, "BUY  ");
+        od_cat_int(b, BUF, price);
     }
     if (canBuy) {
-        button(c, card, b, 1, OD_ACT_BUY, i, -1, 44);
+        sNextInfoKind = it->isMod ? 3 : (it->isPassive ? 2 : 1);
+        sNextInfoId = it->id;
+        button(c, card, b, 1, OD_ACT_BUY, i, -1, 34);
     } else {
-        RecompuiResource dis = text(c, card, b, 16, &COL_DIM);
-        (void) dis;
+        text(c, card, b, 14, &COL_DIM);
     }
+}
+
+/* One loadout row on the right of the shop: name left, SELL (or ACTIVATE) right. */
+static void side_row(RecompuiContext c, RecompuiResource parent, const char* label, const char* sub,
+                     const RecompuiColor* col, int infoKind, int infoId, int act, int arg, const char* btn) {
+    char b[BUF];
+    RecompuiResource row = box(c, parent, 1, &COL_PANEL2, 5, 4, 6);
+    size(row, -1, 26);
+    recompui_set_align_items(row, ALIGN_ITEMS_CENTER);
+    recompui_set_overflow(row, OVERFLOW_HIDDEN);
+    outline(row, col, 1);
+    b[0] = 0;
+    od_cat(b, BUF, label);
+    if (sub != 0) {
+        od_cat(b, BUF, "  ");
+        od_cat(b, BUF, sub);
+    }
+    text(c, row, b, 13, infoId ? &COL_TEXT : &COL_DIM);
+    spacer(c, row);
+    if (btn != 0 && infoId) {
+        sBuildLate = 1;
+        sNextInfoKind = infoKind;
+        sNextInfoId = infoId;
+        button(c, row, btn, 0, act, arg, 112, 20);
+        sBuildLate = 0;
+    }
+}
+
+static void side_label(RecompuiContext c, RecompuiResource parent, const char* s) {
+    text(c, parent, s, 11, &COL_DIM);
+}
+
+static void build_shop_side(RecompuiContext c, RecompuiResource side) {
+    char b[BUF];
+    char sub[BUF];
+    int i;
+    RecompuiResource panel = box(c, side, 0, &COL_PANEL, 10, 10, 3);
+    RecompuiResource info;
+
+    size(panel, SHOP_SIDE_W, -1);
+    side_label(c, panel, "EQUIPMENT");
+    for (i = 0; i < OD_EQUIP_SLOTS; i++) {
+        const OdEquipDef* d = od_equip_def(gOdRun.equip[i].id);
+        sub[0] = 0;
+        od_cat(sub, BUF, "LV ");
+        od_cat_int(sub, BUF, gOdRun.equip[i].level);
+        od_cat(sub, BUF, "/");
+        od_cat_int(sub, BUF, d->maxLevel);
+        side_row(c, panel, d->name, sub, rarity_color(d->rarity), 1, gOdRun.equip[i].id, 0, 0, 0);
+    }
+    side_label(c, panel, "FLIGHT CARDS");
+    for (i = 0; i < OD_PASSIVE_SLOTS; i++) {
+        int id = gOdRun.passive[i];
+        const OdPassiveDef* d = od_passive_def(id);
+        b[0] = 0;
+        if (od_phantom_ready(&gOdRun, i)) {
+            od_cat(b, BUF, "ACTIVATE");
+        } else {
+            od_cat(b, BUF, "SELL +");
+            od_cat_int(b, BUF, od_rarity_base_price(d->rarity) / 2);
+        }
+        side_row(c, panel, id ? d->name : "Empty slot", 0, id ? rarity_color(d->rarity) : &COL_LINE, 2, id, OD_ACT_SELL, i, b);
+    }
+    side_label(c, panel, "UPGRADES");
+    for (i = 0; i < OD_MOD_SLOTS; i++) {
+        int id = gOdRun.mod[i];
+        const OdModDef* d = od_mod_def(id);
+        b[0] = 0;
+        od_cat(b, BUF, "SELL +");
+        od_cat_int(b, BUF, od_rarity_base_price(d->rarity) / 2);
+        side_row(c, panel, id ? d->name : "Empty slot", 0, id ? rarity_color(d->rarity) : &COL_LINE, 3, id, OD_ACT_SELL_MOD, i, b);
+    }
+
+    /* description box: follows the highlighted button (controller) or the hovered one (mouse) */
+    info = box(c, side, 0, &COL_PANEL, 10, 12, 4);
+    size(info, SHOP_SIDE_W, 96);
+    recompui_set_overflow(info, OVERFLOW_HIDDEN);
+    outline(info, &COL_LINE, 1);
+    sInfoKind = text(c, info, "", 11, &COL_DIM);
+    sInfoName = text(c, info, "Highlight an item to read it.", 16, &COL_TEXT);
+    sInfoDesc = text(c, info, "", 12, &COL_DIM);
 }
 
 static void build_shop(RecompuiContext c, RecompuiResource body) {
     char b[BUF];
+    RecompuiResource main;
+    RecompuiResource left;
+    RecompuiResource side;
     RecompuiResource row;
-    int i;
+    int r;
+    int col;
 
     header_row(c, body, "SHOP", &COL_GOLD);
-    recompui_set_gap(body, PX(14), UNIT_DP);
-    row = box(c, body, 1, 0, 0, 0, 16);
-    recompui_set_justify_content(row, JUSTIFY_CONTENT_CENTER);
-    for (i = 0; i < OD_SHOP_SIZE; i++) {
-        shop_card(c, row, i);
+    recompui_set_gap(body, PX(12), UNIT_DP);
+
+    main = box(c, body, 1, 0, 0, 0, 16);
+    left = box(c, main, 0, 0, 0, 0, 12);
+    side = box(c, main, 0, 0, 0, 0, 10);
+
+    /* columns = equipment / Flight Cards / Upgrades, rows = the two offers of each */
+    for (r = 0; r < 2; r++) {
+        row = box(c, left, 1, 0, 0, 0, 12);
+        for (col = 0; col < 3; col++) {
+            shop_card(c, row, col * 2 + r);
+        }
     }
-    loadout(c, body, 1);
-    row = box(c, body, 1, 0, 0, 0, 16);
-    recompui_set_justify_content(row, JUSTIFY_CONTENT_CENTER);
+    row = box(c, left, 1, 0, 0, 0, 12);
     b[0] = 0;
     if (gOdRun.freeRerolls + gOdRun.chaosFree > 0) {
         od_cat(b, BUF, "REROLL  (FREE x");
@@ -514,8 +600,10 @@ static void build_shop(RecompuiContext c, RecompuiResource body) {
         od_cat(b, BUF, "REROLL  ");
         od_cat_int(b, BUF, gOdRun.rerollCost);
     }
-    button(c, row, b, 0, OD_ACT_REROLL, 0, 300, 48);
-    button(c, row, "NEXT BLIND", 1, OD_ACT_LEAVE, 0, 300, 48);
+    button(c, row, b, 0, OD_ACT_REROLL, 0, 366, 44);
+    button(c, row, "NEXT BLIND", 1, OD_ACT_LEAVE, 0, 366, 44);
+
+    build_shop_side(c, side);
 }
 
 static void build_over(RecompuiContext c, RecompuiResource body) {
@@ -575,6 +663,49 @@ static void style_selected(int navIndex, int selected) {
     }
 }
 
+/* Fill the description box for the highlighted button (shop only). */
+static void update_info(int navIndex) {
+    const char* name = 0;
+    const char* desc = 0;
+    const char* kind = "";
+    int rarity = 0;
+    BtnData* bd;
+
+    if (sInfoName == RECOMPUI_NULL_RESOURCE || navIndex < 0 || navIndex >= sNavCount) {
+        return;
+    }
+    bd = &sBtns[sNav[navIndex]];
+    if (bd->infoKind == 1) {
+        const OdEquipDef* d = od_equip_def(bd->infoId);
+        name = d->name; desc = d->desc; rarity = d->rarity; kind = "EQUIPMENT";
+    } else if (bd->infoKind == 2) {
+        const OdPassiveDef* d = od_passive_def(bd->infoId);
+        name = d->name; desc = d->desc; rarity = d->rarity; kind = "FLIGHT CARD";
+    } else if (bd->infoKind == 3) {
+        const OdModDef* d = od_mod_def(bd->infoId);
+        name = d->name; desc = d->desc; rarity = d->rarity; kind = "UPGRADE";
+    }
+    if (name == 0) {
+        recompui_set_text(sInfoKind, "");
+        recompui_set_text(sInfoName, "Highlight an item to read it.");
+        recompui_set_text(sInfoDesc, "");
+        recompui_set_color(sInfoName, &COL_DIM);
+        return;
+    }
+    {
+        char b[BUF];
+        b[0] = 0;
+        od_cat(b, BUF, od_rarity_name(rarity));
+        od_cat(b, BUF, "  -  ");
+        od_cat(b, BUF, kind);
+        recompui_set_text(sInfoKind, b);
+        recompui_set_color(sInfoKind, rarity_color(rarity));
+    }
+    recompui_set_text(sInfoName, name);
+    recompui_set_color(sInfoName, &COL_TEXT);
+    recompui_set_text(sInfoDesc, desc);
+}
+
 static void build_nav(int keepSel) {
     int i;
     sNavCount = 0;
@@ -590,6 +721,7 @@ static void build_nav(int keepSel) {
     }
     sSel = (keepSel >= 0 && keepSel < sNavCount) ? keepSel : 0;
     style_selected(sSel, 1);
+    update_info(sSel);
 }
 
 void od_ui_nav(int dir) {
@@ -601,8 +733,33 @@ void od_ui_nav(int dir) {
     recompui_open_context(sMenuCtx);
     style_selected(sSel, 0);
     style_selected(next, 1);
+    update_info(next);
     recompui_close_context(sMenuCtx);
     sSel = next;
+}
+
+/* Mouse hover: move the highlight (and the description box) to the hovered button. Game thread only. */
+void od_ui_poll_hover(void) {
+    int idx = sHoverReq;
+    int i;
+    if (idx < 0) {
+        return;
+    }
+    sHoverReq = -1;
+    if (!sMenuVisible || sNavCount == 0) {
+        return;
+    }
+    for (i = 0; i < sNavCount; i++) {
+        if (sNav[i] == idx && i != sSel) {
+            recompui_open_context(sMenuCtx);
+            style_selected(sSel, 0);
+            style_selected(i, 1);
+            update_info(i);
+            recompui_close_context(sMenuCtx);
+            sSel = i;
+            return;
+        }
+    }
 }
 
 int od_ui_confirm(void) {
@@ -634,6 +791,10 @@ void od_ui_show_screen(int screen) {
         recompui_destroy_element(root, sMenuBody);
     }
     sBtnCount = 0;
+    sInfoName = RECOMPUI_NULL_RESOURCE;
+    sInfoDesc = RECOMPUI_NULL_RESOURCE;
+    sInfoKind = RECOMPUI_NULL_RESOURCE;
+    sHoverReq = -1;
     sMenuBody = box(sMenuCtx, root, 0, 0, 0, 0, 0);
     recompui_set_width(sMenuBody, 100.0f, UNIT_PERCENT);
     recompui_set_height(sMenuBody, 100.0f, UNIT_PERCENT);
