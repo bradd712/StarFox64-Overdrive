@@ -26,6 +26,7 @@ typedef enum {
     OD_ACT_BUY,
     OD_ACT_REROLL,
     OD_ACT_SELL,
+    OD_ACT_SELL_MOD,
     OD_ACT_LEAVE,
     OD_ACT_NEW_RUN,
     OD_ACT_MODE_SELECT

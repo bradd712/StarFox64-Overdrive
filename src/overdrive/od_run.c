@@ -74,6 +74,26 @@ int od_has_passive(const OdRun* r, int id) {
     return od_passive_count(r, id) > 0;
 }
 
+int od_has_mod(const OdRun* r, int id) {
+    int i;
+    for (i = 0; i < OD_MOD_SLOTS; i++) {
+        if (r->mod[i] == id && id != OD_MOD_NONE) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+int od_free_mod_slot(const OdRun* r) {
+    int i;
+    for (i = 0; i < OD_MOD_SLOTS; i++) {
+        if (r->mod[i] == OD_MOD_NONE) {
+            return i;
+        }
+    }
+    return -1;
+}
+
 static int passive_occupied(const OdRun* r) {
     int i;
     int n = 0;
@@ -333,6 +353,21 @@ static int calc_mult(const OdRun* r, int extra) {
     if (r->campfireX > 0 && od_has_passive(r, OD_PS_AFTERBURNER_CORE)) {
         m = mulx(m, 100 + r->campfireX);
     }
+    if (od_has_mod(r, OD_MOD_ACE_PILOT)) {
+        m = mulx(m, 100 + 4 * clamp_i(L->combo, 0, 50));
+    }
+    if (od_has_mod(r, OD_MOD_SCORE_MULT)) {
+        m = mulx(m, 150);
+    }
+    if (od_has_mod(r, OD_MOD_BERSERKER)) {
+        m = mulx(m, 100 + (100 - clamp_i(L->shieldPct, 0, 100)));
+    }
+    if (od_has_mod(r, OD_MOD_LAST_STAND_CRIT) && L->shieldPct < 25) {
+        m = mulx(m, 200);
+    }
+    if (od_has_mod(r, OD_MOD_WOLFS_EYE) && r->bossesCleared > 0) {
+        m = mulx(m, 100 + 25 * clamp_i(r->bossesCleared, 0, 40));
+    }
     if (r->momentumStreak > 0) {
         c = od_passive_count(r, OD_PS_MOMENTUM);
         for (i = 0; i < c; i++) {
@@ -457,6 +492,9 @@ void od_event_kills(OdRun* r, int n) {
         }
 
         chips = od_hud_chips(r);
+        if (od_has_mod(r, OD_MOD_KILL_STREAK)) {
+            chips += clamp_i(r->live.combo / 2, 0, 100);
+        }
         if (arc > 0) {
             r->live.killsSinceArc++;
             if (r->live.killsSinceArc >= 5) {
@@ -474,7 +512,36 @@ void od_event_kills(OdRun* r, int n) {
             extra += 800 * od_passive_count(r, OD_PS_LUCKY_64);
         }
         for (rp = 0; rp < reps; rp++) {
-            add_points(r, &r->live.scoreCombat, points_for(chips, calc_mult(r, extra)));
+            int pts = points_for(chips, calc_mult(r, extra));
+            if (od_has_mod(r, OD_MOD_DOUBLE_OR_NOTHING)) {
+                int roll = od_rand_range(r, 100);
+                if (roll < 25) {
+                    pts = clamp_i(pts, 0, OD_MAX_SCORE / 2) * 2;
+                } else if (roll < 35) {
+                    pts /= 2;
+                }
+            }
+            add_points(r, &r->live.scoreCombat, pts);
+        }
+        if (od_has_mod(r, OD_MOD_COMBO_BREAKER) && r->live.combo > 0 && r->live.combo % 10 == 0) {
+            add_points(r, &r->live.scoreCombat, clamp_i(points_for(chips, calc_mult(r, extra)), 0, OD_MAX_SCORE / 4) * 3);
+        }
+        if (od_has_mod(r, OD_MOD_GOLDEN_ARWING) && ++r->live.killsSinceGolden >= 10) {
+            r->live.killsSinceGolden = 0;
+            r->credits++;
+            r->creditsEarned++;
+        }
+        if (od_has_mod(r, OD_MOD_GOD_OF_CORNERIA) && ++r->live.killsSinceGod >= 50) {
+            r->live.killsSinceGod = 0;
+            add_points(r, &r->live.scoreCombat, clamp_i(points_for(chips, calc_mult(r, extra)), 0, OD_MAX_SCORE / 16) * 15);
+        }
+        if (od_has_mod(r, OD_MOD_VAMPIRE) && ++r->live.killsSinceVamp >= 10) {
+            r->live.killsSinceVamp = 0;
+            r->live.healReq = clamp_i(r->live.healReq + 16, 0, 255);
+        }
+        if (od_has_mod(r, OD_MOD_INF_BOMBARDMENT) && ++r->live.killsSinceBomb >= 12) {
+            r->live.killsSinceBomb = 0;
+            r->live.bombReq = clamp_i(r->live.bombReq + 1, 0, 9);
         }
 
         /* Cloning Bay: only the first kill of a blind, and only if it was a lone kill */
@@ -512,7 +579,11 @@ int od_event_damage(OdRun* r) {
     }
     r->live.damageTaken++;
     r->live.ticksSinceDamage = 0;
-    r->live.combo /= 2;
+    if (od_has_mod(r, OD_MOD_QUICK_RECOVERY)) {
+        r->live.combo = (r->live.combo / 4) * 3;
+    } else {
+        r->live.combo /= 2;
+    }
     r->live.tierRun = 0;
     r->live.lastTier = 0;
     plating = od_equip_level(r, OD_EQ_REACTIVE_PLATING);
@@ -562,6 +633,59 @@ int od_try_last_stand(OdRun* r) {
     return 0;
 }
 
+void od_set_shield_pct(OdRun* r, int pct) {
+    r->live.shieldPct = clamp_i(pct, 0, 100);
+}
+
+int od_emergency_check(OdRun* r, int shields) {
+    if (r->phase == OD_PHASE_STAGE && od_has_mod(r, OD_MOD_EMERGENCY_SHIELD) && !r->live.emergencyUsed && shields > 0 &&
+        shields < 64) {
+        r->live.emergencyUsed = 1;
+        return 1;
+    }
+    return 0;
+}
+
+int od_try_revive(OdRun* r, int* shieldsOut) {
+    int i;
+    if (r->phase != OD_PHASE_STAGE) {
+        return 0;
+    }
+    if (od_has_mod(r, OD_MOD_PHOENIX) && !r->live.phoenixUsed) {
+        r->live.phoenixUsed = 1;
+        *shieldsOut = 128;
+        return 1;
+    }
+    for (i = 0; i < OD_MOD_SLOTS; i++) {
+        if (r->mod[i] == OD_MOD_EXTRA_LIFE) {
+            r->mod[i] = OD_MOD_NONE;
+            *shieldsOut = 100;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+int od_damage_scale_pct(const OdRun* r) {
+    return od_has_mod(r, OD_MOD_REINFORCED_WINGS) ? 75 : 100;
+}
+
+int od_mercy_bonus(const OdRun* r) {
+    return od_has_mod(r, OD_MOD_QUICK_RECOVERY) ? 15 : 0;
+}
+
+int od_take_heal(OdRun* r) {
+    int v = r->live.healReq;
+    r->live.healReq = 0;
+    return v;
+}
+
+int od_take_bombs(OdRun* r) {
+    int v = r->live.bombReq;
+    r->live.bombReq = 0;
+    return v;
+}
+
 int od_max_shield_penalty(const OdRun* r) {
     return 64 * od_passive_count(r, OD_PS_REINFORCED_HULL);
 }
@@ -581,6 +705,12 @@ void od_event_tick(OdRun* r) {
     }
     if (r->live.ticksSinceKill < OD_FAR_TICKS) {
         r->live.ticksSinceKill++;
+    }
+    if (od_has_mod(r, OD_MOD_REGEN_SHIELD) && r->live.stageTicks % OD_TICKS_PER_SEC == 0) {
+        r->live.healReq = clamp_i(r->live.healReq + 3, 0, 255);
+    }
+    if (od_has_mod(r, OD_MOD_INF_PAYLOAD) && r->live.stageTicks % (20 * OD_TICKS_PER_SEC) == 0) {
+        r->live.bombReq = clamp_i(r->live.bombReq + 1, 0, 9);
     }
     if (r->live.ticksSinceKill > 45) {
         r->live.formationKills = 0;
@@ -662,6 +792,7 @@ int od_select_blind(OdRun* r, int* outLevel) {
     L->ticksSinceDamage = 0;
     L->ticksSinceBomb = OD_FAR_TICKS;
     L->ticksSinceKill = OD_FAR_TICKS;
+    L->shieldPct = 100;
     if (r->stage[r->current] >= 0 && r->stage[r->current] < 31) {
         L->repeatStage = (r->visited >> r->stage[r->current]) & 1;
         r->visited |= 1 << r->stage[r->current];
@@ -724,6 +855,9 @@ void od_stage_end(OdRun* r, OdMeta* m, int cleared) {
         int rp;
         int reps = event_reps(r);
         int chips = 250 + 50 * r->ante + 250 * od_passive_count(r, OD_PS_REINFORCED_HULL);
+        if (kind == OD_BLIND_BOSS && od_has_mod(r, OD_MOD_BOSS_BOUNTY)) {
+            chips += 500;
+        }
         int extra = 0;
         int i;
         for (i = od_passive_count(r, OD_PS_LUCKY_SHOT); i > 0; i--) {
@@ -770,7 +904,17 @@ void od_stage_end(OdRun* r, OdMeta* m, int cleared) {
         c->salvage = od_has_passive(r, OD_PS_SALVAGE_CONTRACT) ? 2 : 0;
         c->contract = 4 * od_passive_count(r, OD_PS_CORNERIAN_CONTRACT);
         c->bargainEquip = 0;
-        c->total = c->reward + c->interest + c->overflow + c->salvage + c->contract;
+        c->mods = 0;
+        if (od_has_mod(r, OD_MOD_CREDIT_MAGNET)) {
+            c->mods += 3;
+        }
+        if (od_has_mod(r, OD_MOD_SCRAP_COLLECTOR)) {
+            c->mods += clamp_i(L->kills / 25, 0, 6);
+        }
+        if (kind == OD_BLIND_BOSS && od_has_mod(r, OD_MOD_BOSS_BOUNTY)) {
+            c->mods += 5;
+        }
+        c->total = c->reward + c->interest + c->overflow + c->salvage + c->contract + c->mods;
         r->credits += c->total;
         r->creditsEarned += c->total;
     }
@@ -802,6 +946,7 @@ void od_stage_end(OdRun* r, OdMeta* m, int cleared) {
         }
         if (kind == OD_BLIND_BOSS) {
             r->campfireX = 0;
+            r->bossesCleared++;
         }
         if (od_has_passive(r, OD_PS_ANDROSS_BARGAIN)) {
             int cand[OD_EQUIP_SLOTS];
@@ -842,6 +987,11 @@ static int pick_rarity(OdRun* r) {
     w[1] = 28 + 2 * k;
     w[2] = 10 + 2 * k;
     w[3] = 2 + k;
+    if (od_has_mod(r, OD_MOD_BLACK_MARKET)) { /* Black Market */
+        w[0] -= 15;
+        w[2] += 10;
+        w[3] += 5;
+    }
     total = w[0] + w[1] + w[2] + w[3];
     roll = od_rand_range(r, total);
     for (i = 0; i < OD_RARITY_COUNT; i++) {
@@ -853,9 +1003,13 @@ static int pick_rarity(OdRun* r) {
     return 0;
 }
 
-static int candidate_ok(const OdRun* r, int isPassive, int id) {
-    if (isPassive) {
+/* kind: 0 equipment, 1 Flight Card, 2 Upgrade */
+static int candidate_ok(const OdRun* r, int kind, int id) {
+    if (kind == 1) {
         return id != OD_PS_NONE && !od_has_passive(r, id);
+    }
+    if (kind == 2) {
+        return id != OD_MOD_NONE && !od_has_mod(r, id);
     }
     if (!is_shop_equip(id)) {
         return 0;
@@ -863,8 +1017,12 @@ static int candidate_ok(const OdRun* r, int isPassive, int id) {
     return od_equip_level(r, id) < od_equip_def(id)->maxLevel;
 }
 
+static int item_rarity(int kind, int id) {
+    return kind == 1 ? od_passive_def(id)->rarity : (kind == 2 ? od_mod_def(id)->rarity : od_equip_def(id)->rarity);
+}
+
 /* Picks an item of the wanted rarity, falling back down then up the rarity ladder. Returns 0 if nothing fits. */
-static int pick_item(OdRun* r, int isPassive, int rarity, const int* avoid, int numAvoid) {
+static int pick_item(OdRun* r, int kind, int rarity, const int* avoid, int numAvoid) {
     int order[OD_RARITY_COUNT];
     int n = 0;
     int i;
@@ -877,14 +1035,13 @@ static int pick_item(OdRun* r, int isPassive, int rarity, const int* avoid, int 
         order[n++] = i;
     }
     for (tier = 0; tier < n; tier++) {
-        int cand[OD_EQ_COUNT + OD_PS_COUNT];
+        int cand[OD_EQ_COUNT + OD_PS_COUNT + OD_MOD_COUNT];
         int nc = 0;
-        int count = isPassive ? OD_PS_COUNT : OD_EQ_COUNT;
+        int count = kind == 1 ? OD_PS_COUNT : (kind == 2 ? OD_MOD_COUNT : OD_EQ_COUNT);
         for (i = 1; i < count; i++) {
-            int rar = isPassive ? od_passive_def(i)->rarity : od_equip_def(i)->rarity;
             int dup = 0;
             int a;
-            if (rar != order[tier] || !candidate_ok(r, isPassive, i)) {
+            if (item_rarity(kind, i) != order[tier] || !candidate_ok(r, kind, i)) {
                 continue;
             }
             for (a = 0; a < numAvoid; a++) {
@@ -907,6 +1064,9 @@ int od_shop_item_price(const OdRun* r, const OdShopItem* it) {
     if (it->isPassive) {
         return od_rarity_base_price(od_passive_def(it->id)->rarity);
     }
+    if (it->isMod) {
+        return od_rarity_base_price(od_mod_def(it->id)->rarity);
+    }
     {
         const OdEquipDef* d = od_equip_def(it->id);
         int level = od_equip_level(r, it->id);
@@ -924,7 +1084,7 @@ static void refresh_shop(OdRun* r) {
         }
         it->isUpgrade = 0;
         it->replaces = 0;
-        if (!it->isPassive) {
+        if (!it->isPassive && !it->isMod) {
             const OdEquipDef* d = od_equip_def(it->id);
             if (od_equip_level(r, it->id) > 0) {
                 it->isUpgrade = 1;
@@ -938,21 +1098,18 @@ static void refresh_shop(OdRun* r) {
 
 static void generate_shop(OdRun* r) {
     int i;
-    int usedEq[2] = { 0, 0 };
-    int usedPs[2] = { 0, 0 };
+    int used[3][2] = { { 0, 0 }, { 0, 0 }, { 0, 0 } };
     for (i = 0; i < OD_SHOP_SIZE; i++) {
         OdShopItem* it = &r->shop[i];
-        int isPassive = i >= 2;
+        int kind = i < 2 ? 0 : (i < 4 ? 1 : 2);
+        int idx = i - kind * 2;
         int id;
         it->sold = 0;
-        it->isPassive = isPassive;
-        id = pick_item(r, isPassive, pick_rarity(r), isPassive ? usedPs : usedEq, isPassive ? i - 2 : i);
+        it->isPassive = kind == 1;
+        it->isMod = kind == 2;
+        id = pick_item(r, kind, pick_rarity(r), used[kind], idx);
         it->id = id;
-        if (isPassive) {
-            usedPs[i - 2] = id;
-        } else {
-            usedEq[i] = id;
-        }
+        used[kind][idx] = id;
         if (id == 0) {
             it->sold = 1; /* nothing left to offer */
         }
@@ -985,7 +1142,13 @@ int od_shop_buy(OdRun* r, int index) {
     if (r->credits < price) {
         return 0;
     }
-    if (it->isPassive) {
+    if (it->isMod) {
+        int slot = od_free_mod_slot(r);
+        if (slot < 0) {
+            return 0;
+        }
+        r->mod[slot] = it->id;
+    } else if (it->isPassive) {
         int slot = od_free_passive_slot(r);
         if (slot < 0) {
             return 0;
@@ -1030,6 +1193,15 @@ int od_shop_reroll(OdRun* r) {
         r->rerollCost++;
     }
     generate_shop(r);
+    return 1;
+}
+
+int od_sell_mod(OdRun* r, int slot) {
+    if (r->phase != OD_PHASE_SHOP || slot < 0 || slot >= OD_MOD_SLOTS || r->mod[slot] == OD_MOD_NONE) {
+        return 0;
+    }
+    r->credits += od_rarity_base_price(od_mod_def(r->mod[slot])->rarity) / 2;
+    r->mod[slot] = OD_MOD_NONE;
     return 1;
 }
 

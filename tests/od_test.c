@@ -57,7 +57,7 @@ static int sim_run(unsigned seed, int skill, int verbose) {
             od_stage_end(&r, &m, !dies);
             break; }
         case OD_PHASE_CASHOUT:
-            CHECK(r.cash.total == r.cash.reward + r.cash.interest + r.cash.overflow + r.cash.salvage + r.cash.contract, "cash sum");
+            CHECK(r.cash.total == r.cash.reward + r.cash.interest + r.cash.overflow + r.cash.salvage + r.cash.contract + r.cash.mods, "cash sum");
             od_cashout_continue(&r);
             break;
         case OD_PHASE_SHOP: {
@@ -93,7 +93,7 @@ static void test_shop_rules(void) {
     od_cashout_continue(&r);
     CHECK(r.phase == OD_PHASE_SHOP, "shop");
     r.credits = 1000;
-    for (i = 0; i < OD_SHOP_SIZE; i++) CHECK(r.shop[i].isPassive == (i >= 2), "slot kinds");
+    for (i = 0; i < OD_SHOP_SIZE; i++) CHECK(r.shop[i].isPassive == (i == 2 || i == 3) && r.shop[i].isMod == (i >= 4), "slot kinds");
     for (i = 0; i < 300; i++) {
         int k; od_shop_reroll(&r);
         for (k = 0; k < OD_SHOP_SIZE; k++) {
@@ -206,6 +206,37 @@ static void test_cards(void) {
     CHECK(r.campfireX == 25, "campfire %d", r.campfireX);
 }
 
+static void test_mods(void) {
+    OdRun r; OdMeta m; int level, i, sh, base;
+    od_meta_init(&m);
+    od_run_start(&r, &m, 21);
+    r.phase = OD_PHASE_SHOP; r.credits = 1000;
+    /* buying an upgrade fills a mod slot, never a passive slot */
+    r.shop[4].id = OD_MOD_GOLDEN_ARWING; r.shop[4].isMod = 1; r.shop[4].isPassive = 0; r.shop[4].sold = 0;
+    CHECK(od_shop_buy(&r, 4) && r.mod[0] == OD_MOD_GOLDEN_ARWING && r.passive[0] == 0, "buy mod");
+    CHECK(od_sell_mod(&r, 0) && r.mod[0] == 0, "sell mod");
+    r.phase = OD_PHASE_BLIND_SELECT; od_select_blind(&r, &level);
+    r.mod[0] = OD_MOD_GOLDEN_ARWING;
+    i = r.credits; od_event_kills(&r, 10);
+    CHECK(r.credits == i + 1, "golden arwing");
+    r.mod[1] = OD_MOD_VAMPIRE; od_event_kills(&r, 10);
+    CHECK(od_take_heal(&r) == 16 && od_take_heal(&r) == 0, "vampire heal");
+    /* Phoenix once per stage, Extra Life consumed */
+    r.mod[2] = OD_MOD_PHOENIX; r.mod[3] = OD_MOD_EXTRA_LIFE;
+    CHECK(od_try_revive(&r, &sh) && sh == 128, "phoenix");
+    CHECK(od_try_revive(&r, &sh) && sh == 100 && !od_has_mod(&r, OD_MOD_EXTRA_LIFE), "extra life");
+    CHECK(!od_try_revive(&r, &sh), "nothing left");
+    /* emergency shield once */
+    r.mod[3] = OD_MOD_EMERGENCY_SHIELD;
+    CHECK(!od_emergency_check(&r, 200) && od_emergency_check(&r, 40) && !od_emergency_check(&r, 30), "emergency");
+    /* berserker */
+    r.mod[0] = OD_MOD_BERSERKER; r.mod[1] = 0;
+    od_set_shield_pct(&r, 100); base = od_hud_mult_x100(&r);
+    od_set_shield_pct(&r, 0);   CHECK(od_hud_mult_x100(&r) == base * 2, "berserker %d vs %d", od_hud_mult_x100(&r), base);
+    CHECK(od_damage_scale_pct(&r) == 100, "no wings");
+    r.mod[1] = OD_MOD_REINFORCED_WINGS; CHECK(od_damage_scale_pct(&r) == 75, "wings");
+}
+
 static void test_no_unlocks(void) {
     OdRun r; OdMeta m; int level, seen_rare = 0, seen_leg = 0, i, n;
     od_meta_init(&m);
@@ -230,7 +261,7 @@ static void test_no_unlocks(void) {
 
 int main(void) {
     unsigned s; int hist[40] = {0}, i;
-    test_util(); test_targets(); test_shop_rules(); test_scoring(); test_cards(); test_no_unlocks();
+    test_util(); test_targets(); test_shop_rules(); test_scoring(); test_cards(); test_mods(); test_no_unlocks();
     for (s = 1; s <= 400; s++) { int a = sim_run(s * 2654435761u, 2 + (int) (s % 6) * 2, 0); hist[a < 39 ? a : 39]++; }
     printf("ante reached histogram:"); for (i = 1; i < 40; i++) if (hist[i]) printf(" %d:%d", i, hist[i]); printf("\n");
     sim_run(1, 6, 1); sim_run(2, 10, 1);

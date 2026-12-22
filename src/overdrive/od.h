@@ -18,7 +18,8 @@
 
 #define OD_EQUIP_SLOTS 4
 #define OD_PASSIVE_SLOTS 5
-#define OD_SHOP_SIZE 4 /* 2 equipment + 2 passives */
+#define OD_SHOP_SIZE 6 /* 2 equipment + 2 Flight Cards + 2 Upgrades */
+#define OD_MOD_SLOTS 4
 #define OD_BLINDS_PER_ANTE 3
 #define OD_ANTES_BEFORE_ENDLESS 8
 
@@ -130,6 +131,46 @@ typedef enum {
     OD_PS_COUNT
 } OdPassiveId;
 
+/* Upgrades (third item category, own slots). 0 = empty slot. */
+typedef enum {
+    OD_MOD_NONE,
+    /* score & economy */
+    OD_MOD_ACE_PILOT,
+    OD_MOD_GOLDEN_ARWING,
+    OD_MOD_COMBO_BREAKER,
+    OD_MOD_BLACK_MARKET,
+    OD_MOD_KILL_STREAK,
+    OD_MOD_CREDIT_MAGNET,
+    OD_MOD_DOUBLE_OR_NOTHING,
+    OD_MOD_SCORE_MULT,
+    OD_MOD_BOSS_BOUNTY,
+    OD_MOD_SCRAP_COLLECTOR,
+    /* defense */
+    OD_MOD_REINFORCED_WINGS,
+    OD_MOD_EMERGENCY_SHIELD,
+    OD_MOD_REGEN_SHIELD,
+    OD_MOD_QUICK_RECOVERY,
+    OD_MOD_EXTRA_LIFE,
+    OD_MOD_PHOENIX,
+    /* experimental / legendary / special */
+    OD_MOD_BERSERKER,
+    OD_MOD_WOLFS_EYE,
+    OD_MOD_GOD_OF_CORNERIA,
+    OD_MOD_VAMPIRE,
+    OD_MOD_LAST_STAND_CRIT,
+    OD_MOD_INF_BOMBARDMENT,
+    OD_MOD_INF_PAYLOAD,
+    OD_MOD_COUNT
+} OdModId;
+
+typedef struct {
+    int id;
+    const char* name;
+    const char* abbr; /* 2 letters */
+    const char* desc;
+    int rarity;
+} OdModDef;
+
 typedef struct {
     int id;
     const char* name;
@@ -154,7 +195,8 @@ typedef struct {
 } OdEquip;
 
 typedef struct {
-    int isPassive; /* 0 = equipment, 1 = passive */
+    int isPassive; /* 0 = equipment, 1 = Flight Card */
+    int isMod;     /* 1 = Upgrade (isPassive is 0) */
     int id;
     int price;
     int isUpgrade; /* equipment already owned: buying raises its level */
@@ -194,6 +236,17 @@ typedef struct {
     int assists;
     int repeatStage;
     int bombsLeft; /* set by the game glue just before the stage ends */
+
+    /* Upgrade state for this blind */
+    int shieldPct; /* 0-100, set by the game glue every frame */
+    int killsSinceGolden;
+    int killsSinceGod;
+    int killsSinceVamp;
+    int killsSinceBomb;
+    int healReq; /* shield points the glue should restore */
+    int bombReq; /* bombs the glue should add */
+    int emergencyUsed;
+    int phoenixUsed;
 } OdLive;
 
 /* Cash-out breakdown shown after a cleared blind. */
@@ -203,6 +256,7 @@ typedef struct {
     int overflow;
     int salvage;
     int contract;     /* Cornerian Contract */
+    int mods;         /* Credit Magnet, Scrap Collector, Boss Bounty */
     int bargainEquip; /* equipment id levelled up by Andross's Bargain (0 = none) */
     int total;
 } OdCashout;
@@ -218,6 +272,8 @@ typedef struct {
 
     OdEquip equip[OD_EQUIP_SLOTS];
     int passive[OD_PASSIVE_SLOTS];
+    int mod[OD_MOD_SLOTS];
+    int bossesCleared;
 
     /* Flight Card state that lasts the whole run */
     int passiveAge[OD_PASSIVE_SLOTS]; /* blinds cleared while holding the card */
@@ -261,6 +317,7 @@ typedef struct {
 /* ---- data (od_data.c) ---- */
 const OdEquipDef* od_equip_def(int id);
 const OdPassiveDef* od_passive_def(int id);
+const OdModDef* od_mod_def(int id);
 const char* od_rarity_name(int rarity);
 const char* od_stage_name(int level);
 const char* od_boss_cond_name(int cond);
@@ -292,6 +349,9 @@ int od_equip_level(const OdRun* r, int id);
 int od_has_passive(const OdRun* r, int id);   /* count > 0 */
 int od_passive_count(const OdRun* r, int id); /* copies owned, including Arwing Blueprint copies */
 int od_free_passive_slot(const OdRun* r);
+int od_has_mod(const OdRun* r, int id);
+int od_free_mod_slot(const OdRun* r);
+int od_sell_mod(OdRun* r, int slot);
 
 /* Blind flow. */
 int od_select_blind(OdRun* r, int* outLevel); /* BLIND_SELECT -> STAGE. Returns 1 on success. */
@@ -313,6 +373,13 @@ void od_event_kills(OdRun* r, int n);
 int od_event_damage(OdRun* r); /* returns 1 if the hit was absorbed by an Ablative Hull */
 void od_event_bomb_used(OdRun* r);
 void od_event_assist(OdRun* r);
+void od_set_shield_pct(OdRun* r, int pct);
+int od_emergency_check(OdRun* r, int shields); /* 1 = glue should add a shield burst now */
+int od_try_revive(OdRun* r, int* shieldsOut);   /* Phoenix Revival / Extra Life */
+int od_damage_scale_pct(const OdRun* r);        /* Reinforced Wings */
+int od_mercy_bonus(const OdRun* r);             /* Quick Recovery */
+int od_take_heal(OdRun* r);
+int od_take_bombs(OdRun* r);
 int od_try_last_stand(OdRun* r);          /* 1 = the Arwing is saved (card consumed) */
 int od_max_shield_penalty(const OdRun* r); /* Reinforced Hull */
 void od_event_tick(OdRun* r);

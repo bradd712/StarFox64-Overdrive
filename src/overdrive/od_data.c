@@ -97,6 +97,49 @@ static const OdPassiveDef sPassiveDefs[OD_PS_COUNT] = {
       OD_RARITY_LEGENDARY },
 };
 
+static const OdModDef sModDefs[OD_MOD_COUNT] = {
+    { OD_MOD_NONE, "Empty", "--", "Nothing equipped.", OD_RARITY_COMMON },
+    { OD_MOD_ACE_PILOT, "The Ace Pilot", "AP", "Mult grows with every kill in your streak (x0.04 per combo, up to x3).",
+      OD_RARITY_UNCOMMON },
+    { OD_MOD_GOLDEN_ARWING, "Golden Arwing", "GA", "Every 10 kills pays 1 credit.", OD_RARITY_COMMON },
+    { OD_MOD_COMBO_BREAKER, "Combo Breaker", "CB", "Reaching a combo of 10, 20, 30... pays a bonus worth 3 kills.",
+      OD_RARITY_UNCOMMON },
+    { OD_MOD_BLACK_MARKET, "Black Market", "BM", "Shops offer Rare and Legendary items much more often.", OD_RARITY_RARE },
+    { OD_MOD_KILL_STREAK, "Kill Streak Bonus", "KS", "Each kill is worth +1 chip per 2 combo (up to +100).", OD_RARITY_COMMON },
+    { OD_MOD_CREDIT_MAGNET, "Credit Magnet", "CM", "Collects 3 extra credits after every cleared blind.", OD_RARITY_COMMON },
+    { OD_MOD_DOUBLE_OR_NOTHING, "Double or Nothing", "DN", "Each kill: 25% to score double, 10% to score half.",
+      OD_RARITY_UNCOMMON },
+    { OD_MOD_SCORE_MULT, "Score Multiplier", "SM", "x1.5 Mult while equipped.", OD_RARITY_UNCOMMON },
+    { OD_MOD_BOSS_BOUNTY, "Boss Bounty", "BB", "Boss Blinds pay +5 credits and +500 chips on the clear bonus.",
+      OD_RARITY_UNCOMMON },
+    { OD_MOD_SCRAP_COLLECTOR, "Scrap Collector", "SC", "Cleared blinds pay 1 credit per 25 kills (max 6).",
+      OD_RARITY_COMMON },
+    { OD_MOD_REINFORCED_WINGS, "Reinforced Wings", "RW", "You take 25% less damage.", OD_RARITY_COMMON },
+    { OD_MOD_EMERGENCY_SHIELD, "Emergency Shield", "ES", "Once per stage, a shield burst when health drops below 25%.",
+      OD_RARITY_UNCOMMON },
+    { OD_MOD_REGEN_SHIELD, "Regenerative Shield", "RS", "Slowly restores shield (about 3 per second).", OD_RARITY_COMMON },
+    { OD_MOD_QUICK_RECOVERY, "Quick Recovery", "QR", "Hits cost 25% of your combo instead of 50%, and give extra mercy time.",
+      OD_RARITY_COMMON },
+    { OD_MOD_EXTRA_LIFE, "Extra Life", "EL", "Survive one death this run (revive at 40% shield). Then it is gone.",
+      OD_RARITY_RARE },
+    { OD_MOD_PHOENIX, "Phoenix Revival", "PR", "Revive once per stage at 50% shield.", OD_RARITY_RARE },
+    { OD_MOD_BERSERKER, "Berserker Mode", "BK", "Mult rises as your shield falls (up to x2 at 0%).", OD_RARITY_RARE },
+    { OD_MOD_WOLFS_EYE, "Wolf's Eye", "WE", "x0.25 Mult for every Boss Blind cleared this run.", OD_RARITY_LEGENDARY },
+    { OD_MOD_GOD_OF_CORNERIA, "God of Corneria", "GC", "Every 50 kills triggers a blast worth 15 kills.",
+      OD_RARITY_LEGENDARY },
+    { OD_MOD_VAMPIRE, "Vampire", "VA", "Every 10 kills restores 16 shield.", OD_RARITY_UNCOMMON },
+    { OD_MOD_LAST_STAND_CRIT, "Last Stand (Crit)", "LS", "x2 Mult while your shield is under 25%.", OD_RARITY_RARE },
+    { OD_MOD_INF_BOMBARDMENT, "Infinite Bombardment", "IB", "Every 12 kills creates a free bomb.", OD_RARITY_UNCOMMON },
+    { OD_MOD_INF_PAYLOAD, "Infinite Payload", "IP", "Regain 1 bomb every 20 seconds.", OD_RARITY_COMMON },
+};
+
+const OdModDef* od_mod_def(int id) {
+    if (id < 0 || id >= OD_MOD_COUNT) {
+        id = OD_MOD_NONE;
+    }
+    return &sModDefs[id];
+}
+
 const OdEquipDef* od_equip_def(int id) {
     if (id < 0 || id >= OD_EQ_COUNT) {
         id = OD_EQ_NONE;

@@ -170,6 +170,9 @@ static void apply_action(int act, int arg) {
         case OD_ACT_SELL:
             od_sell_passive(&gOdRun, arg);
             break;
+        case OD_ACT_SELL_MOD:
+            od_sell_mod(&gOdRun, arg);
+            break;
         case OD_ACT_LEAVE:
             od_shop_leave(&gOdRun);
             break;
@@ -458,11 +461,36 @@ RECOMP_HOOK_RETURN("Game_Update") void od_on_game_update_post(void) {
     }
     sPrevHelpActor = gTeamHelpActor;
 
-    /* Reinforced Hull: lower the shield ceiling */
+    /* Upgrades that touch the Arwing: shield regeneration / Vampire, Emergency Shield, free bombs */
     {
-        int penalty = od_max_shield_penalty(&gOdRun);
-        if (penalty > 0 && pl->shields > Play_GetMaxShields() - penalty) {
-            pl->shields = Play_GetMaxShields() - penalty;
+        int maxSh = Play_GetMaxShields() - od_max_shield_penalty(&gOdRun);
+        int heal;
+        int bombsAdd;
+        if (maxSh < 32) {
+            maxSh = 32;
+        }
+        heal = od_take_heal(&gOdRun);
+        if (heal > 0 && pl->shields > 0) {
+            pl->shields += heal;
+        }
+        if (od_emergency_check(&gOdRun, pl->shields)) {
+            recomp_printf("[Overdrive] Emergency Shield burst\n");
+            pl->shields += 120;
+        }
+        bombsAdd = od_take_bombs(&gOdRun);
+        if (bombsAdd > 0 && od_bombs_allowed(&gOdRun)) {
+            gBombCount[0] += bombsAdd;
+            if (gBombCount[0] > 9) {
+                gBombCount[0] = 9;
+            }
+            sLastBombs = gBombCount[0]; /* a free bomb is not a bomb being used */
+        }
+        /* Reinforced Hull lowers the ceiling; clamp to it */
+        if (pl->shields > maxSh) {
+            pl->shields = maxSh;
+        }
+        if (Play_GetMaxShields() > 0) {
+            od_set_shield_pct(&gOdRun, (pl->shields * 100) / Play_GetMaxShields());
         }
     }
 
@@ -481,7 +509,10 @@ RECOMP_HOOK_RETURN("Player_ApplyDamage") void od_on_apply_damage(void) {
     }
     if (od_event_damage(&gOdRun)) {
         pl->damage = 0; /* Ablative Hull soaked it */
+        return;
     }
+    pl->damage = (pl->damage * od_damage_scale_pct(&gOdRun)) / 100; /* Reinforced Wings */
+    pl->mercyTimer += od_mercy_bonus(&gOdRun);                        /* Quick Recovery */
 }
 
 /* Runs right before the game decides the Arwing is destroyed (shields at 0 -> Player_Down). Last Stand intercepts. */
@@ -490,12 +521,19 @@ RECOMP_HOOK_RETURN("Player_UpdateShields") void od_on_update_shields(void) {
     if (!in_stage() || gPlayState != PLAY_UPDATE || pl->state != PLAYERSTATE_ACTIVE) {
         return;
     }
-    if (pl->shields <= 0 && od_try_last_stand(&gOdRun)) {
-        recomp_printf("[Overdrive] Last Stand triggered\n");
-        pl->shields = 63;
-        pl->damage = 0;
-        pl->mercyTimer = 90;
-        sUiDirty = 1;
+    if (pl->shields <= 0) {
+        int revive = 0;
+        if (od_try_last_stand(&gOdRun)) {
+            revive = 63;
+        } else if (od_try_revive(&gOdRun, &revive)) {
+            recomp_printf("[Overdrive] revived by an Upgrade\n");
+        }
+        if (revive > 0) {
+            pl->shields = revive;
+            pl->damage = 0;
+            pl->mercyTimer = 90;
+            sUiDirty = 1;
+        }
     }
 }
 

@@ -165,7 +165,6 @@ static void loadout(RecompuiContext c, RecompuiResource parent, int sellable) {
     RecompuiResource panel = box(c, parent, 0, &COL_PANEL, 10, 14, 8);
     RecompuiResource row;
 
-    text(c, panel, "LOADOUT", 12, &COL_DIM);
     row = box(c, panel, 1, 0, 0, 0, 8);
     for (i = 0; i < OD_EQUIP_SLOTS; i++) {
         const OdEquipDef* d = od_equip_def(gOdRun.equip[i].id);
@@ -199,7 +198,26 @@ static void loadout(RecompuiContext c, RecompuiResource parent, int sellable) {
                 od_cat_int(b, BUF, od_rarity_base_price(d->rarity) / 2);
             }
             sBuildLate = 1;
-            button(c, chip, b, 0, OD_ACT_SELL, i, -1, 26);
+            button(c, chip, b, 0, OD_ACT_SELL, i, -1, 22);
+            sBuildLate = 0;
+        } else if (id) {
+            text(c, chip, od_rarity_name(d->rarity), 11, rarity_color(d->rarity));
+        }
+    }
+    row = box(c, panel, 1, 0, 0, 0, 8);
+    for (i = 0; i < OD_MOD_SLOTS; i++) {
+        int id = gOdRun.mod[i];
+        const OdModDef* d = od_mod_def(id);
+        RecompuiResource chip = box(c, row, 0, &COL_PANEL2, 6, 8, 2);
+        size(chip, 290, -1);
+        outline(chip, id ? rarity_color(d->rarity) : &COL_LINE, 1);
+        text(c, chip, id ? d->name : "Empty upgrade slot", 14, id ? &COL_TEXT : &COL_DIM);
+        if (sellable && id) {
+            b[0] = 0;
+            od_cat(b, BUF, "SELL +");
+            od_cat_int(b, BUF, od_rarity_base_price(d->rarity) / 2);
+            sBuildLate = 1;
+            button(c, chip, b, 0, OD_ACT_SELL_MOD, i, -1, 22);
             sBuildLate = 0;
         } else if (id) {
             text(c, chip, od_rarity_name(d->rarity), 11, rarity_color(d->rarity));
@@ -350,15 +368,16 @@ static void build_cashout(RecompuiContext c, RecompuiResource body) {
     size(panel, 460, -1);
     outline(panel, &COL_LINE, 1);
     {
-        const char* labels[5] = { "Blind reward", "Interest", "Overflow bonus", "Salvage Contract", "Cornerian Contract" };
-        int vals[5];
+        const char* labels[6] = { "Blind reward", "Interest", "Overflow bonus", "Salvage Contract", "Cornerian Contract", "Upgrade bonuses" };
+        int vals[6];
         int i;
         vals[0] = cash->reward;
         vals[1] = cash->interest;
         vals[2] = cash->overflow;
         vals[3] = cash->salvage;
         vals[4] = cash->contract;
-        for (i = 0; i < 5; i++) {
+        vals[5] = cash->mods;
+        for (i = 0; i < 6; i++) {
             RecompuiResource r;
             if (i >= 3 && vals[i] == 0) {
                 continue;
@@ -401,13 +420,18 @@ static void shop_card(RecompuiContext c, RecompuiResource parent, int i) {
     int price;
     int canBuy;
 
-    size(card, 296, 300);
+    size(card, 184, 240);
     if (it->id == 0) {
         outline(card, &COL_LINE, 1);
         text(c, card, "SOLD OUT", 20, &COL_DIM);
         return;
     }
-    if (it->isPassive) {
+    if (it->isMod) {
+        const OdModDef* d = od_mod_def(it->id);
+        name = d->name;
+        desc = d->desc;
+        rarity = d->rarity;
+    } else if (it->isPassive) {
         const OdPassiveDef* d = od_passive_def(it->id);
         name = d->name;
         desc = d->desc;
@@ -424,10 +448,10 @@ static void shop_card(RecompuiContext c, RecompuiResource parent, int i) {
         recompui_set_opacity(card, 0.45f);
     }
     text(c, card, od_rarity_name(rarity), 11, rarity_color(rarity));
-    text(c, card, name, 22, &COL_TEXT);
-    text(c, card, it->isPassive ? "PASSIVE" : "EQUIPMENT", 11, &COL_DIM);
-    text(c, card, desc, 14, &COL_TEXT);
-    if (!it->isPassive) {
+    text(c, card, name, 17, &COL_TEXT);
+    text(c, card, it->isMod ? "UPGRADE" : (it->isPassive ? "FLIGHT CARD" : "EQUIPMENT"), 11, &COL_DIM);
+    text(c, card, desc, 12, &COL_TEXT);
+    if (!it->isPassive && !it->isMod) {
         b[0] = 0;
         if (it->isUpgrade) {
             od_cat(b, BUF, "UPGRADE TO LEVEL ");
@@ -444,16 +468,19 @@ static void shop_card(RecompuiContext c, RecompuiResource parent, int i) {
         text(c, card, "SOLD", 20, &COL_DIM);
         return;
     }
-    canBuy = gOdRun.credits >= price && (!it->isPassive || od_free_passive_slot(&gOdRun) >= 0);
-    b[0] = 0;
-    if (it->isPassive && od_free_passive_slot(&gOdRun) < 0) {
-        od_cat(b, BUF, "PASSIVE SLOTS FULL");
-    } else if (gOdRun.credits < price) {
-        od_cat(b, BUF, "NEED ");
-        od_cat_int(b, BUF, price);
-    } else {
-        od_cat(b, BUF, "BUY  ");
-        od_cat_int(b, BUF, price);
+    {
+        int noSlot = (it->isPassive && od_free_passive_slot(&gOdRun) < 0) || (it->isMod && od_free_mod_slot(&gOdRun) < 0);
+        canBuy = gOdRun.credits >= price && !noSlot;
+        b[0] = 0;
+        if (noSlot) {
+            od_cat(b, BUF, "SLOTS FULL");
+        } else if (gOdRun.credits < price) {
+            od_cat(b, BUF, "NEED ");
+            od_cat_int(b, BUF, price);
+        } else {
+            od_cat(b, BUF, "BUY  ");
+            od_cat_int(b, BUF, price);
+        }
     }
     if (canBuy) {
         button(c, card, b, 1, OD_ACT_BUY, i, -1, 44);
