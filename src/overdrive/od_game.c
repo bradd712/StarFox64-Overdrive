@@ -37,15 +37,20 @@ static int sIntroInjected; /* we pressed START to skip the intro */      /* the 
 static int sAwaitStart = 0; /* we asked for a PLAY transition and it has not happened yet */
 
 extern u8 sSaveSlotFromLevel[20];
+extern s32 gAllRangeCheckpoint;
+extern u8 gMissedZoSearchlight;
+extern u8 gSavedZoSearchlightStatus;
+extern Actor* gTeamHelpActor;
+extern s32 gTeamHelpTimer;
+extern s32 Play_GetMaxShields(void);
 /* What the map runs right before it launches a level: loads that level's audio banks (instruments/samples).
  * Venom 1 is the one pool stage with no entry, which is exactly the one stage that had music. */
 extern void Map_LevelStart_AudioSpecSetup(s32 level);
 
 /* per-stage sampling baselines */
 static int sLastHit;
-static int sLastShields;
 static int sLastBombs;
-static int sHitCooldown;
+static Actor* sPrevHelpActor; /* wingman rescue detection (Road to Venom) */
 
 /* menu input: our own edge detection + a short lockout after each screen change */
 static u16 sPrevHold;
@@ -112,10 +117,17 @@ static void begin_stage(int level) {
     gSavedPathProgress = 0.0f;
     gHitCount = 0;
     gSavedHitCount = 0;
+    /* More per-stage leftovers that Play_Setup clears on the map's normal path: all-range checkpoint (Katina, Bolse,
+     * Sector Z...), Zoness searchlight state, carried-over gold rings. Repeated stages and later antes hit these. */
+    gAllRangeCheckpoint = 0;
+    gMissedZoSearchlight = 0;
+    gSavedZoSearchlightStatus = 0;
+    gSavedGoldRingCount[0] = 0;
+    gGoldRingCount[0] = 0;
     gLifeCount[0] = 0; /* a previous death leaves this at -1, which would read as an instant game over */
     sAwaitStart = 1;
     sNeedLoadout = 1;
-    sHitCooldown = 0;
+    sPrevHelpActor = NULL;
     sSeenActive = 0;
     sSawDown = 0;
     sSawIntro = 0;
@@ -359,7 +371,6 @@ static void restart_run(void) {
 RECOMP_HOOK_RETURN("Game_Update") void od_on_game_update_post(void) {
     Player* pl;
     int bombs;
-    int shields;
     int dHit;
 
     if (!in_stage() || gGameState != GSTATE_PLAY) {
@@ -407,8 +418,8 @@ RECOMP_HOOK_RETURN("Game_Update") void od_on_game_update_post(void) {
         gBombCount[0] = od_start_bombs(&gOdRun);
         gLaserStrength[0] = od_wanted_laser(&gOdRun);
         sLastHit = gHitCount;
-        sLastShields = pl->shields;
         sLastBombs = gBombCount[0];
+        sPrevHelpActor = gTeamHelpActor;
     }
 
     gLaserStrength[0] = od_wanted_laser(&gOdRun);
@@ -420,7 +431,6 @@ RECOMP_HOOK_RETURN("Game_Update") void od_on_game_update_post(void) {
 
     if (pl->state != PLAYERSTATE_ACTIVE) {
         sLastHit = gHitCount;
-        sLastShields = pl->shields;
         sLastBombs = gBombCount[0];
         od_ui_hud_update();
         return;
@@ -440,20 +450,53 @@ RECOMP_HOOK_RETURN("Game_Update") void od_on_game_update_post(void) {
     }
     sLastBombs = bombs;
 
-    if (sHitCooldown > 0) {
-        sHitCooldown--;
+    gOdRun.live.bombsLeft = bombs;
+
+    /* Road to Venom: a wingman's chaser was destroyed while he was asking for help */
+    if (sPrevHelpActor != NULL && gTeamHelpActor == NULL && gTeamHelpTimer > 0) {
+        od_event_assist(&gOdRun);
     }
-    shields = pl->shields;
-    if (shields < sLastShields && sHitCooldown == 0) {
-        sHitCooldown = 15; /* one hit per half second: continuous damage (Solar heat) is not a hit per frame */
-        if (od_event_damage(&gOdRun)) {
-            pl->shields = sLastShields; /* Ablative Hull soaked it */
-            shields = sLastShields;
+    sPrevHelpActor = gTeamHelpActor;
+
+    /* Reinforced Hull: lower the shield ceiling */
+    {
+        int penalty = od_max_shield_penalty(&gOdRun);
+        if (penalty > 0 && pl->shields > Play_GetMaxShields() - penalty) {
+            pl->shields = Play_GetMaxShields() - penalty;
         }
     }
-    sLastShields = shields;
 
     od_ui_hud_update();
+}
+
+/* Every hit on the Arwing goes through Player_ApplyDamage. It runs once per hit (hitTimer is set to 20 there), and
+ * leaves player->damage at 0 when a shield pickup absorbed the hit. */
+RECOMP_HOOK_RETURN("Player_ApplyDamage") void od_on_apply_damage(void) {
+    Player* pl = &gPlayer[0];
+    if (!in_stage() || gPlayState != PLAY_UPDATE || pl->state != PLAYERSTATE_ACTIVE) {
+        return;
+    }
+    if (pl->hitTimer != 20 || pl->damage <= 0) {
+        return;
+    }
+    if (od_event_damage(&gOdRun)) {
+        pl->damage = 0; /* Ablative Hull soaked it */
+    }
+}
+
+/* Runs right before the game decides the Arwing is destroyed (shields at 0 -> Player_Down). Last Stand intercepts. */
+RECOMP_HOOK_RETURN("Player_UpdateShields") void od_on_update_shields(void) {
+    Player* pl = &gPlayer[0];
+    if (!in_stage() || gPlayState != PLAY_UPDATE || pl->state != PLAYERSTATE_ACTIVE) {
+        return;
+    }
+    if (pl->shields <= 0 && od_try_last_stand(&gOdRun)) {
+        recomp_printf("[Overdrive] Last Stand triggered\n");
+        pl->shields = 63;
+        pl->damage = 0;
+        pl->mercyTimer = 90;
+        sUiDirty = 1;
+    }
 }
 
 RECOMP_CALLBACK("*", recomp_on_init) void od_on_init(void) {

@@ -25,6 +25,7 @@
 /* Game ticks per second the scoring timers are tuned for (SF64 logic runs at 30 Hz). */
 #define OD_TICKS_PER_SEC 30
 
+
 typedef enum {
     OD_RARITY_COMMON,
     OD_RARITY_UNCOMMON,
@@ -92,6 +93,40 @@ typedef enum {
     OD_PS_OVERFLOW_VALVE,
     OD_PS_LUCKY_STAR,
     OD_PS_STEADY_AIM,
+    /* Flight Cards: common */
+    OD_PS_FALCO_EGO,
+    OD_PS_FORMATION_ACE,
+    OD_PS_TRIPLE_THREAT,
+    OD_PS_DOUBLE_TROUBLE,
+    OD_PS_STRAIGHT_SHOOTER,
+    OD_PS_TARGET_SPECIALIST,
+    OD_PS_RESERVE_FUEL,
+    OD_PS_CORNERIAN_CONTRACT,
+    OD_PS_LUCKY_SHOT,
+    OD_PS_CHAOS_CONTROL,
+    /* uncommon */
+    OD_PS_EMPTY_COCKPIT,
+    OD_PS_FOUR_WING,
+    OD_PS_REINFORCED_HULL,
+    OD_PS_TIME_DILATION,
+    OD_PS_LUCKY_64,
+    OD_PS_ASTRO_SURVEYOR,
+    OD_PS_COMBAT_TRAINING,
+    OD_PS_REPEAT_OFFENDER,
+    OD_PS_SHORTCUT_DRIVE,
+    OD_PS_EXPERIMENTAL_ENGINE,
+    /* rare */
+    OD_PS_CLONING_BAY,
+    OD_PS_MOMENTUM,
+    OD_PS_CORNERIAN_ARSENAL,
+    OD_PS_AFTERBURNER_CORE,
+    OD_PS_BLUEPRINT,
+    OD_PS_ROAD_TO_VENOM,
+    OD_PS_LAST_STAND,
+    OD_PS_PHANTOM_SQUADRON,
+    /* legendary */
+    OD_PS_ROB_OVERRIDE,
+    OD_PS_ANDROSS_BARGAIN,
     OD_PS_COUNT
 } OdPassiveId;
 
@@ -103,7 +138,6 @@ typedef struct {
     int rarity;
     int slot;
     int maxLevel;
-    int startUnlocked;
 } OdEquipDef;
 
 typedef struct {
@@ -112,7 +146,6 @@ typedef struct {
     const char* abbr; /* 2 letters for slot icons */
     const char* desc;
     int rarity;
-    int startUnlocked;
 } OdPassiveDef;
 
 typedef struct {
@@ -149,6 +182,18 @@ typedef struct {
     int ablativeUsed;
     int targetReached;
     int lastPoints; /* points awarded by the most recent event, for HUD popups */
+
+    /* Flight Card context for this blind */
+    int ticksSinceKill;
+    int formationKills; /* kills with gaps <= 1.5 s between them */
+    int burstKills;     /* kills with gaps <= 0.2 s (one attack) */
+    int typesMask;      /* bit 0 single kill, bit 1 multi kill, bit 2 bomb kill */
+    int tierRun;        /* consecutive combo tiers reached */
+    int lastTier;
+    int firstDone;
+    int assists;
+    int repeatStage;
+    int bombsLeft; /* set by the game glue just before the stage ends */
 } OdLive;
 
 /* Cash-out breakdown shown after a cleared blind. */
@@ -157,6 +202,8 @@ typedef struct {
     int interest;
     int overflow;
     int salvage;
+    int contract;     /* Cornerian Contract */
+    int bargainEquip; /* equipment id levelled up by Andross's Bargain (0 = none) */
     int total;
 } OdCashout;
 
@@ -172,9 +219,17 @@ typedef struct {
     OdEquip equip[OD_EQUIP_SLOTS];
     int passive[OD_PASSIVE_SLOTS];
 
-    /* item pools for this run (copied from OdMeta at run start so the shop needs no meta pointer) */
-    unsigned int equipPool;
-    unsigned int passivePool;
+    /* Flight Card state that lasts the whole run */
+    int passiveAge[OD_PASSIVE_SLOTS]; /* blinds cleared while holding the card */
+    int combatBonus;                  /* Combat Training: +chips per kill */
+    int cloneBonus;                   /* Cloning Bay: +chips per kill */
+    int astroX;                       /* Astro Surveyor, x100 */
+    int expX;                         /* Experimental Engine, x100 */
+    int campfireX;                    /* Afterburner Core, x100 */
+    int momentumStreak;
+    int laserUse[OD_EQ_COUNT];
+    int visited;     /* bitmask of stages already played this run */
+    int chaosFree;   /* free rerolls from Chaos Control this shop visit */
 
     /* plan for the current ante */
     int stage[OD_BLINDS_PER_ANTE]; /* game level ids */
@@ -196,17 +251,11 @@ typedef struct {
     int blindsCleared;
 } OdRun;
 
-/* Permanent progression: survives between runs while the game is open. */
+/* Best results across runs while the game is open. (No unlocks: every item is in the shop from the start.) */
 typedef struct {
-    unsigned int equipUnlocked;   /* bit per OdEquipId */
-    unsigned int passiveUnlocked; /* bit per OdPassiveId */
     int bestAnte;
     int bestScore;
     int runsPlayed;
-    int newUnlockEquip[4]; /* unlocked by the run that just ended */
-    int newUnlockPassive[4];
-    int numNewEquip;
-    int numNewPassive;
 } OdMeta;
 
 /* ---- data (od_data.c) ---- */
@@ -219,8 +268,6 @@ const char* od_boss_cond_desc(int cond);
 int od_pool_size(void);
 int od_pool_stage(int index);
 int od_rarity_base_price(int rarity);
-int od_equip_unlock_ante(int id);   /* 0 = unlocked from the start, otherwise "reach this ante" */
-int od_passive_unlock_ante(int id); /* same */
 
 /* ---- utilities (od_util.c) ---- */
 /* Writes a decimal number with thousands separators. Returns the number of chars written (without the NUL). */
@@ -242,7 +289,8 @@ int od_blind_target_for(int ante, int kind, int bossCond);
 int od_blind_reward(int kind);
 int od_current_blind_kind(const OdRun* r);
 int od_equip_level(const OdRun* r, int id);
-int od_has_passive(const OdRun* r, int id);
+int od_has_passive(const OdRun* r, int id);   /* count > 0 */
+int od_passive_count(const OdRun* r, int id); /* copies owned, including Arwing Blueprint copies */
 int od_free_passive_slot(const OdRun* r);
 
 /* Blind flow. */
@@ -256,13 +304,17 @@ void od_shop_leave(OdRun* r);                        /* SHOP -> BLIND_SELECT (ad
 /* Shop. */
 int od_shop_buy(OdRun* r, int index); /* returns 1 on success */
 int od_shop_reroll(OdRun* r);
-int od_sell_passive(OdRun* r, int slot);
+int od_sell_passive(OdRun* r, int slot); /* a ready Phantom Squadron duplicates a card instead of selling */
+int od_phantom_ready(const OdRun* r, int slot);
 int od_shop_item_price(const OdRun* r, const OdShopItem* it);
 
 /* Scoring events (call while phase == OD_PHASE_STAGE). */
 void od_event_kills(OdRun* r, int n);
 int od_event_damage(OdRun* r); /* returns 1 if the hit was absorbed by an Ablative Hull */
 void od_event_bomb_used(OdRun* r);
+void od_event_assist(OdRun* r);
+int od_try_last_stand(OdRun* r);          /* 1 = the Arwing is saved (card consumed) */
+int od_max_shield_penalty(const OdRun* r); /* Reinforced Hull */
 void od_event_tick(OdRun* r);
 
 /* HUD readouts. */

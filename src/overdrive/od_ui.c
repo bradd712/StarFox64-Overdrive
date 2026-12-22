@@ -192,8 +192,12 @@ static void loadout(RecompuiContext c, RecompuiResource parent, int sellable) {
         text(c, chip, id ? d->name : "Empty slot", 14, id ? &COL_TEXT : &COL_DIM);
         if (sellable && id) {
             b[0] = 0;
-            od_cat(b, BUF, "SELL +");
-            od_cat_int(b, BUF, od_rarity_base_price(d->rarity) / 2);
+            if (od_phantom_ready(&gOdRun, i)) {
+                od_cat(b, BUF, "ACTIVATE");
+            } else {
+                od_cat(b, BUF, "SELL +");
+                od_cat_int(b, BUF, od_rarity_base_price(d->rarity) / 2);
+            }
             sBuildLate = 1;
             button(c, chip, b, 0, OD_ACT_SELL, i, -1, 26);
             sBuildLate = 0;
@@ -346,16 +350,17 @@ static void build_cashout(RecompuiContext c, RecompuiResource body) {
     size(panel, 460, -1);
     outline(panel, &COL_LINE, 1);
     {
-        const char* labels[4] = { "Blind reward", "Interest", "Overflow bonus", "Salvage Contract" };
-        int vals[4];
+        const char* labels[5] = { "Blind reward", "Interest", "Overflow bonus", "Salvage Contract", "Cornerian Contract" };
+        int vals[5];
         int i;
         vals[0] = cash->reward;
         vals[1] = cash->interest;
         vals[2] = cash->overflow;
         vals[3] = cash->salvage;
-        for (i = 0; i < 4; i++) {
+        vals[4] = cash->contract;
+        for (i = 0; i < 5; i++) {
             RecompuiResource r;
-            if (i == 3 && vals[i] == 0) {
+            if (i >= 3 && vals[i] == 0) {
                 continue;
             }
             r = box(c, panel, 1, 0, 0, 0, 0);
@@ -375,6 +380,12 @@ static void build_cashout(RecompuiContext c, RecompuiResource body) {
             od_cat(b, BUF, "+");
             od_cat_int(b, BUF, cash->total);
             text(c, r, b, 26, &COL_GOLD);
+        }
+        if (cash->bargainEquip > 0) {
+            b[0] = 0;
+            od_cat(b, BUF, "Andross's Bargain: free level for ");
+            od_cat(b, BUF, od_equip_def(cash->bargainEquip)->name);
+            text(c, panel, b, 14, &COL_GREEN);
         }
     }
     button(c, body, "TO THE SHOP", 1, OD_ACT_CASH_CONTINUE, 0, 300, 52);
@@ -468,9 +479,9 @@ static void build_shop(RecompuiContext c, RecompuiResource body) {
     row = box(c, body, 1, 0, 0, 0, 16);
     recompui_set_justify_content(row, JUSTIFY_CONTENT_CENTER);
     b[0] = 0;
-    if (gOdRun.freeRerolls > 0) {
+    if (gOdRun.freeRerolls + gOdRun.chaosFree > 0) {
         od_cat(b, BUF, "REROLL  (FREE x");
-        od_cat_int(b, BUF, gOdRun.freeRerolls);
+        od_cat_int(b, BUF, gOdRun.freeRerolls + gOdRun.chaosFree);
         od_cat(b, BUF, ")");
     } else {
         od_cat(b, BUF, "REROLL  ");
@@ -511,15 +522,6 @@ static void build_over(RecompuiContext c, RecompuiResource body) {
             spacer(c, row);
             num(b, vals[i]);
             text(c, row, b, 20, i == 2 ? &COL_CYAN : &COL_GOLD);
-        }
-    }
-    if (gOdMeta.numNewEquip + gOdMeta.numNewPassive > 0) {
-        text(c, body, "NEW UNLOCKS", 16, &COL_GREEN);
-        for (i = 0; i < gOdMeta.numNewEquip; i++) {
-            text(c, body, od_equip_def(gOdMeta.newUnlockEquip[i])->name, 16, &COL_TEXT);
-        }
-        for (i = 0; i < gOdMeta.numNewPassive; i++) {
-            text(c, body, od_passive_def(gOdMeta.newUnlockPassive[i])->name, 16, &COL_TEXT);
         }
     }
     row = box(c, body, 1, 0, 0, 0, 20);

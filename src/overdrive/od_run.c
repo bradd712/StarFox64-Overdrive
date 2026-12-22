@@ -1,6 +1,6 @@
 #include "od.h"
 
-/* Plain C run core: blinds, scoring, economy, shop, unlocks. No game or UI dependencies. */
+/* Plain C run core: blinds, scoring, economy, shop. No game or UI dependencies. */
 
 #define OD_FAR_TICKS (1 << 28)
 #define OD_MAX_SCORE 2000000000
@@ -46,14 +46,43 @@ int od_equip_level(const OdRun* r, int id) {
     return 0;
 }
 
-int od_has_passive(const OdRun* r, int id) {
+/* Copies of a card in effect: physical copies plus Arwing Blueprints pointing at it. A Blueprint copies the first
+ * card to its right (skipping other Blueprints). */
+int od_passive_count(const OdRun* r, int id) {
     int i;
+    int n = 0;
+    if (id == OD_PS_NONE) {
+        return 0;
+    }
     for (i = 0; i < OD_PASSIVE_SLOTS; i++) {
         if (r->passive[i] == id) {
-            return 1;
+            n++;
+        } else if (r->passive[i] == OD_PS_BLUEPRINT && id != OD_PS_BLUEPRINT) {
+            int j = i + 1;
+            while (j < OD_PASSIVE_SLOTS && r->passive[j] == OD_PS_BLUEPRINT) {
+                j++;
+            }
+            if (j < OD_PASSIVE_SLOTS && r->passive[j] == id) {
+                n++;
+            }
         }
     }
-    return 0;
+    return n;
+}
+
+int od_has_passive(const OdRun* r, int id) {
+    return od_passive_count(r, id) > 0;
+}
+
+static int passive_occupied(const OdRun* r) {
+    int i;
+    int n = 0;
+    for (i = 0; i < OD_PASSIVE_SLOTS; i++) {
+        if (r->passive[i] != OD_PS_NONE) {
+            n++;
+        }
+    }
+    return n;
 }
 
 int od_free_passive_slot(const OdRun* r) {
@@ -77,7 +106,13 @@ int od_current_blind_kind(const OdRun* r) {
 }
 
 static int boss_active(const OdRun* r, int cond) {
-    return od_current_blind_kind(r) == OD_BLIND_BOSS && r->bossCond == cond;
+    return od_current_blind_kind(r) == OD_BLIND_BOSS && r->bossCond == cond && !od_has_passive(r, OD_PS_ROB_OVERRIDE);
+}
+
+/* Boss target depends on ROB's Override (no Tough Target), so refresh it whenever the cards change. */
+static void retarget(OdRun* r) {
+    r->target[OD_BLIND_BOSS] =
+        od_blind_target_for(r->ante, OD_BLIND_BOSS, od_has_passive(r, OD_PS_ROB_OVERRIDE) ? OD_BOSS_NONE : r->bossCond);
 }
 
 /* ------------------------------------------------------------------------------------------------------------ */
@@ -115,6 +150,8 @@ int od_blind_target_for(int ante, int kind, int bossCond) {
     return v;
 }
 
+static int is_shop_equip(int id);
+
 int od_blind_reward(int kind) {
     return kind == OD_BLIND_BOSS ? 5 : (kind == OD_BLIND_BIG ? 4 : 3);
 }
@@ -148,6 +185,7 @@ static void plan_ante(OdRun* r) {
     for (i = 0; i < OD_BLINDS_PER_ANTE; i++) {
         r->target[i] = od_blind_target_for(r->ante, i, r->bossCond);
     }
+    retarget(r);
     r->tag[OD_BLIND_SMALL] = od_rand_range(r, 2) ? OD_TAG_REROLLS : OD_TAG_CREDITS;
     r->tag[OD_BLIND_BIG] = od_rand_range(r, 2) ? OD_TAG_REROLLS : OD_TAG_CREDITS;
     r->current = 0;
@@ -159,28 +197,9 @@ static void plan_ante(OdRun* r) {
 /* ------------------------------------------------------------------------------------------------------------ */
 
 void od_meta_init(OdMeta* m) {
-    int i;
-    m->equipUnlocked = 0;
-    m->passiveUnlocked = 0;
-    for (i = 1; i < OD_EQ_COUNT; i++) {
-        if (od_equip_unlock_ante(i) == 0) {
-            m->equipUnlocked |= 1u << i;
-        }
-    }
-    for (i = 1; i < OD_PS_COUNT; i++) {
-        if (od_passive_unlock_ante(i) == 0) {
-            m->passiveUnlocked |= 1u << i;
-        }
-    }
     m->bestAnte = 0;
     m->bestScore = 0;
     m->runsPlayed = 0;
-    m->numNewEquip = 0;
-    m->numNewPassive = 0;
-    for (i = 0; i < 4; i++) {
-        m->newUnlockEquip[i] = 0;
-        m->newUnlockPassive[i] = 0;
-    }
 }
 
 void od_run_start(OdRun* r, OdMeta* m, unsigned int seed) {
@@ -203,10 +222,6 @@ void od_run_start(OdRun* r, OdMeta* m, unsigned int seed) {
     for (i = 0; i < OD_EQUIP_SLOTS; i++) {
         r->equip[i].level = 1;
     }
-    r->equipPool = m->equipUnlocked;
-    r->passivePool = m->passiveUnlocked;
-    m->numNewEquip = 0;
-    m->numNewPassive = 0;
     plan_ante(r);
     r->phase = OD_PHASE_BLIND_SELECT;
 }
@@ -230,16 +245,111 @@ int od_combo_window(const OdRun* r) {
     return w;
 }
 
-int od_hud_mult_x100(const OdRun* r) {
-    int m = 100 + r->live.combo * 25 + r->live.flatMultX100;
-    m = clamp_i(m, 100, 1000000);
-    if (od_has_passive(r, OD_PS_HOT_STREAK) && r->live.combo >= 10) {
-        m = (m / 100) * 150 + ((m % 100) * 150) / 100;
+/* Global tuning knob for the additive "+N Mult" Flight Cards (100 = as written on the cards). */
+#define OD_CARD_MULT_PCT 100
+
+/* m * pct / 100 without overflow or 64-bit maths. */
+static int mulx(int m, int pct) {
+    int v = (m / 100) * pct + ((m % 100) * pct) / 100;
+    return clamp_i(v, 100, OD_MAX_MULT_X100);
+}
+
+static int is_fib_level(int lv) {
+    return lv == 1 || lv == 2 || lv == 3 || lv == 5 || lv == 8;
+}
+
+static int popcount3(int v) {
+    return (v & 1) + ((v >> 1) & 1) + ((v >> 2) & 1);
+}
+
+/* Current multiplier (x100). `extra` is an additive bonus specific to the scoring event. */
+static int calc_mult(const OdRun* r, int extra) {
+    const OdLive* L = &r->live;
+    int need = od_has_passive(r, OD_PS_FOUR_WING) ? 4 : 5;
+    int add = 0;
+    int c;
+    int m;
+    int i;
+
+    c = od_passive_count(r, OD_PS_FALCO_EGO);
+    if (c > 0) {
+        int others = passive_occupied(r) - 1;
+        add += c * 300 * (others > 0 ? others : 0);
     }
-    if (od_has_passive(r, OD_PS_OVERDRIVE_CORE) && r->live.ticksSinceDamage >= 10 * OD_TICKS_PER_SEC) {
-        m *= 2;
+    if (L->formationKills >= 2) {
+        add += 800 * od_passive_count(r, OD_PS_FORMATION_ACE);
+    }
+    if (L->burstKills >= 3) {
+        add += 1200 * od_passive_count(r, OD_PS_TRIPLE_THREAT);
+    }
+    if (popcount3(L->typesMask) >= 2) {
+        add += 1000 * od_passive_count(r, OD_PS_DOUBLE_TROUBLE);
+    }
+    if (L->tierRun >= need) {
+        add += 1200 * od_passive_count(r, OD_PS_STRAIGHT_SHOOTER);
+    }
+    if (L->formationKills >= need) {
+        add += 1000 * od_passive_count(r, OD_PS_TARGET_SPECIALIST);
+    }
+    add = (add / 100) * OD_CARD_MULT_PCT;
+
+    m = 100 + L->combo * 25 + L->flatMultX100 + add + extra;
+    m = clamp_i(m, 100, OD_MAX_MULT_X100);
+
+    if (od_has_passive(r, OD_PS_HOT_STREAK) && L->combo >= 10) {
+        m = mulx(m, 150);
+    }
+    if (od_has_passive(r, OD_PS_OVERDRIVE_CORE) && L->ticksSinceDamage >= 10 * OD_TICKS_PER_SEC) {
+        m = mulx(m, 200);
+    }
+    c = od_passive_count(r, OD_PS_EMPTY_COCKPIT);
+    for (i = 0; i < c; i++) {
+        m = mulx(m, 100 * (OD_PASSIVE_SLOTS - passive_occupied(r) + 1));
+    }
+    if (r->astroX > 0 && od_has_passive(r, OD_PS_ASTRO_SURVEYOR)) {
+        m = mulx(m, 100 + r->astroX);
+    }
+    if (r->expX > 0 && od_has_passive(r, OD_PS_EXPERIMENTAL_ENGINE)) {
+        m = mulx(m, 100 + r->expX);
+    }
+    if (L->repeatStage) {
+        c = od_passive_count(r, OD_PS_REPEAT_OFFENDER);
+        for (i = 0; i < c; i++) {
+            m = mulx(m, 300);
+        }
+    }
+    c = od_passive_count(r, OD_PS_CORNERIAN_ARSENAL);
+    if (c > 0) {
+        int unc = 0;
+        for (i = 0; i < OD_PASSIVE_SLOTS; i++) {
+            if (r->passive[i] != OD_PS_NONE && od_passive_def(r->passive[i])->rarity == OD_RARITY_UNCOMMON) {
+                unc++;
+            }
+        }
+        for (i = 0; i < c * unc; i++) {
+            m = mulx(m, 150);
+        }
+    }
+    if (r->campfireX > 0 && od_has_passive(r, OD_PS_AFTERBURNER_CORE)) {
+        m = mulx(m, 100 + r->campfireX);
+    }
+    if (r->momentumStreak > 0) {
+        c = od_passive_count(r, OD_PS_MOMENTUM);
+        for (i = 0; i < c; i++) {
+            m = mulx(m, 100 + 20 * r->momentumStreak);
+        }
+    }
+    if (L->assists > 0) {
+        c = od_passive_count(r, OD_PS_ROAD_TO_VENOM);
+        for (i = 0; i < c; i++) {
+            m = mulx(m, 100 + 50 * L->assists);
+        }
     }
     return clamp_i(m, 100, OD_MAX_MULT_X100);
+}
+
+int od_hud_mult_x100(const OdRun* r) {
+    return calc_mult(r, 0);
 }
 
 int od_hud_chips(const OdRun* r) {
@@ -255,6 +365,8 @@ int od_hud_chips(const OdRun* r) {
     if (od_has_passive(r, OD_PS_BANKED)) {
         c += r->credits / 10;
     }
+    c += r->combatBonus * od_passive_count(r, OD_PS_COMBAT_TRAINING);
+    c += r->cloneBonus * od_passive_count(r, OD_PS_CLONING_BAY);
     return clamp_i(c, 0, OD_MAX_CHIPS);
 }
 
@@ -280,23 +392,46 @@ static void add_points(OdRun* r, int* bucket, int pts) {
     }
 }
 
+/* Time Dilation: scoring events repeat during Boss Blinds. */
+static int event_reps(const OdRun* r) {
+    if (od_current_blind_kind(r) == OD_BLIND_BOSS) {
+        return 1 + od_passive_count(r, OD_PS_TIME_DILATION);
+    }
+    return 1;
+}
+
 /* ------------------------------------------------------------------------------------------------------------ */
 /* Scoring events                                                                                               */
 /* ------------------------------------------------------------------------------------------------------------ */
 
 void od_event_kills(OdRun* r, int n) {
     int k;
-    int total = 0;
     int before = r->live.score;
+    int bombKill;
+    int reps;
 
     if (r->phase != OD_PHASE_STAGE) {
         return;
     }
     n = clamp_i(n, 0, 200);
+    if (n == 0) {
+        return;
+    }
+    bombKill = r->live.ticksSinceBomb < OD_BOMB_KILL_WINDOW;
+    reps = event_reps(r);
+
+    /* context shared by every kill in this batch */
+    r->live.formationKills += n;
+    r->live.burstKills += n;
+    r->live.ticksSinceKill = 0;
+    r->live.typesMask |= bombKill ? 4 : (n >= 2 ? 2 : 1);
+
     for (k = 0; k < n; k++) {
         int chips;
-        int bombKill = r->live.ticksSinceBomb < OD_BOMB_KILL_WINDOW;
+        int rp;
+        int extra = 0;
         int arc = od_equip_level(r, OD_EQ_ARC_CANNON);
+        int tier;
 
         r->live.kills++;
         r->live.combo++;
@@ -304,6 +439,19 @@ void od_event_kills(OdRun* r, int n) {
         if (r->live.combo > r->live.bestCombo) {
             r->live.bestCombo = r->live.combo;
         }
+        /* combo tiers (every 3 combo) for Straight Shooter */
+        tier = (r->live.combo + 2) / 3;
+        if (tier > r->live.lastTier) {
+            if (tier == r->live.lastTier + 1 || od_has_passive(r, OD_PS_SHORTCUT_DRIVE)) {
+                r->live.tierRun++;
+            } else {
+                r->live.tierRun = 1;
+            }
+        } else if (tier < r->live.lastTier) {
+            r->live.tierRun = 1;
+        }
+        r->live.lastTier = tier;
+
         if (bombKill && od_has_passive(r, OD_PS_THERMAL_CHARGE)) {
             r->live.flatMultX100 = clamp_i(r->live.flatMultX100 + 50, 0, OD_MAX_MULT_X100 / 2);
         }
@@ -322,8 +470,24 @@ void od_event_kills(OdRun* r, int n) {
         if (od_has_passive(r, OD_PS_LUCKY_STAR) && od_rand_range(r, 5) == 0) {
             chips *= 2;
         }
-        add_points(r, &r->live.scoreCombat, points_for(chips, od_hud_mult_x100(r)));
-        total += r->live.lastPoints;
+        if (is_fib_level(r->equip[OD_SLOT_LASER].level)) {
+            extra += 800 * od_passive_count(r, OD_PS_LUCKY_64);
+        }
+        for (rp = 0; rp < reps; rp++) {
+            add_points(r, &r->live.scoreCombat, points_for(chips, calc_mult(r, extra)));
+        }
+
+        /* Cloning Bay: only the first kill of a blind, and only if it was a lone kill */
+        if (!r->live.firstDone) {
+            r->live.firstDone = 1;
+            if (n == 1 && od_has_passive(r, OD_PS_CLONING_BAY)) {
+                int cl = od_passive_count(r, OD_PS_CLONING_BAY);
+                r->cloneBonus = clamp_i(r->cloneBonus + od_hud_chips(r) - r->cloneBonus * cl, 0, 1500);
+            }
+        }
+        if (od_has_passive(r, OD_PS_COMBAT_TRAINING)) {
+            r->combatBonus = clamp_i(r->combatBonus + 5 * od_passive_count(r, OD_PS_COMBAT_TRAINING), 0, 2000);
+        }
 
         if (od_has_passive(r, OD_PS_SCRAP_MAGNET)) {
             r->live.killsSinceScrap++;
@@ -335,7 +499,6 @@ void od_event_kills(OdRun* r, int n) {
         }
     }
     r->live.lastPoints = r->live.score - before;
-    (void) total;
 }
 
 int od_event_damage(OdRun* r) {
@@ -350,6 +513,8 @@ int od_event_damage(OdRun* r) {
     r->live.damageTaken++;
     r->live.ticksSinceDamage = 0;
     r->live.combo /= 2;
+    r->live.tierRun = 0;
+    r->live.lastTier = 0;
     plating = od_equip_level(r, OD_EQ_REACTIVE_PLATING);
     if (plating > 0) {
         r->live.flatMultX100 = clamp_i(r->live.flatMultX100 + 100 * plating, 0, OD_MAX_MULT_X100 / 2);
@@ -363,7 +528,47 @@ void od_event_bomb_used(OdRun* r) {
     }
 }
 
+void od_event_assist(OdRun* r) {
+    if (r->phase == OD_PHASE_STAGE && r->live.assists < 100) {
+        r->live.assists++;
+    }
+}
+
+int od_try_last_stand(OdRun* r) {
+    int i;
+    if (r->phase != OD_PHASE_STAGE || r->live.score < r->target[r->current] / 4) {
+        return 0;
+    }
+    for (i = 0; i < OD_PASSIVE_SLOTS; i++) {
+        if (r->passive[i] == OD_PS_LAST_STAND) {
+            r->passive[i] = OD_PS_NONE;
+            r->passiveAge[i] = 0;
+            return 1;
+        }
+    }
+    for (i = 0; i < OD_PASSIVE_SLOTS; i++) { /* only a Blueprint copy: the Blueprint is what burns out */
+        if (r->passive[i] == OD_PS_BLUEPRINT && od_passive_count(r, OD_PS_LAST_STAND) > 0) {
+            int j = i + 1;
+            while (j < OD_PASSIVE_SLOTS && r->passive[j] == OD_PS_BLUEPRINT) {
+                j++;
+            }
+            if (j < OD_PASSIVE_SLOTS && r->passive[j] == OD_PS_LAST_STAND) {
+                r->passive[i] = OD_PS_NONE;
+                r->passiveAge[i] = 0;
+                return 1;
+            }
+        }
+    }
+    return 0;
+}
+
+int od_max_shield_penalty(const OdRun* r) {
+    return 64 * od_passive_count(r, OD_PS_REINFORCED_HULL);
+}
+
 void od_event_tick(OdRun* r) {
+    int rp;
+    int reps;
     if (r->phase != OD_PHASE_STAGE) {
         return;
     }
@@ -374,16 +579,30 @@ void od_event_tick(OdRun* r) {
     if (r->live.ticksSinceBomb < OD_FAR_TICKS) {
         r->live.ticksSinceBomb++;
     }
+    if (r->live.ticksSinceKill < OD_FAR_TICKS) {
+        r->live.ticksSinceKill++;
+    }
+    if (r->live.ticksSinceKill > 45) {
+        r->live.formationKills = 0;
+    }
+    if (r->live.ticksSinceKill > 6) {
+        r->live.burstKills = 0;
+    }
     if (r->live.combo > 0) {
         r->live.comboTimer--;
         if (r->live.comboTimer <= 0) {
             r->live.combo = 0;
             r->live.comboTimer = 0;
+            r->live.tierRun = 0;
+            r->live.lastTier = 0;
         }
     }
     /* skill points: every 5 undamaged seconds */
     if (r->live.ticksSinceDamage > 0 && r->live.ticksSinceDamage % (5 * OD_TICKS_PER_SEC) == 0) {
-        add_points(r, &r->live.scoreSkill, points_for(20, od_hud_mult_x100(r)));
+        reps = event_reps(r);
+        for (rp = 0; rp < reps; rp++) {
+            add_points(r, &r->live.scoreSkill, points_for(20, calc_mult(r, 0)));
+        }
     }
 }
 
@@ -442,6 +661,12 @@ int od_select_blind(OdRun* r, int* outLevel) {
     }
     L->ticksSinceDamage = 0;
     L->ticksSinceBomb = OD_FAR_TICKS;
+    L->ticksSinceKill = OD_FAR_TICKS;
+    if (r->stage[r->current] >= 0 && r->stage[r->current] < 31) {
+        L->repeatStage = (r->visited >> r->stage[r->current]) & 1;
+        r->visited |= 1 << r->stage[r->current];
+    }
+    retarget(r);
     if (boss_active(r, OD_BOSS_TAXMAN)) {
         r->credits = clamp_i(r->credits - 3, 0, 1000000000);
     }
@@ -473,7 +698,6 @@ int od_skip_blind(OdRun* r) {
 }
 
 static void finish_run(OdRun* r, OdMeta* m, int reason) {
-    int i;
     r->overReason = reason;
     r->phase = OD_PHASE_RUN_OVER;
     m->runsPlayed++;
@@ -482,20 +706,6 @@ static void finish_run(OdRun* r, OdMeta* m, int reason) {
     }
     if (r->runScore > m->bestScore) {
         m->bestScore = r->runScore;
-    }
-    for (i = 1; i < OD_EQ_COUNT; i++) {
-        int need = od_equip_unlock_ante(i);
-        if (need > 0 && r->ante >= need && !(m->equipUnlocked & (1u << i)) && m->numNewEquip < 4) {
-            m->equipUnlocked |= 1u << i;
-            m->newUnlockEquip[m->numNewEquip++] = i;
-        }
-    }
-    for (i = 1; i < OD_PS_COUNT; i++) {
-        int need = od_passive_unlock_ante(i);
-        if (need > 0 && r->ante >= need && !(m->passiveUnlocked & (1u << i)) && m->numNewPassive < 4) {
-            m->passiveUnlocked |= 1u << i;
-            m->newUnlockPassive[m->numNewPassive++] = i;
-        }
     }
 }
 
@@ -511,7 +721,21 @@ void od_stage_end(OdRun* r, OdMeta* m, int cleared) {
     target = r->target[r->current];
 
     if (cleared) {
-        add_points(r, &L->scoreObjective, points_for(250 + 50 * r->ante, od_hud_mult_x100(r)));
+        int rp;
+        int reps = event_reps(r);
+        int chips = 250 + 50 * r->ante + 250 * od_passive_count(r, OD_PS_REINFORCED_HULL);
+        int extra = 0;
+        int i;
+        for (i = od_passive_count(r, OD_PS_LUCKY_SHOT); i > 0; i--) {
+            extra += od_rand_range(r, 24) * 100; /* 0..23 Mult */
+        }
+        extra = (extra / 100) * OD_CARD_MULT_PCT;
+        for (rp = 0; rp < reps; rp++) {
+            add_points(r, &L->scoreObjective, points_for(chips, calc_mult(r, extra)));
+        }
+        if (L->bombsLeft > 0 && od_has_passive(r, OD_PS_RESERVE_FUEL)) {
+            add_points(r, &L->scoreObjective, 30 * clamp_i(L->bombsLeft, 0, 9) * od_passive_count(r, OD_PS_RESERVE_FUEL));
+        }
     }
     if (L->bestCombo > r->bestCombo) {
         r->bestCombo = L->bestCombo;
@@ -544,9 +768,56 @@ void od_stage_end(OdRun* r, OdMeta* m, int cleared) {
         c->interest = clamp_i(r->credits / 5, 0, 5);
         c->overflow = od_has_passive(r, OD_PS_OVERFLOW_VALVE) ? steps * 2 : steps;
         c->salvage = od_has_passive(r, OD_PS_SALVAGE_CONTRACT) ? 2 : 0;
-        c->total = c->reward + c->interest + c->overflow + c->salvage;
+        c->contract = 4 * od_passive_count(r, OD_PS_CORNERIAN_CONTRACT);
+        c->bargainEquip = 0;
+        c->total = c->reward + c->interest + c->overflow + c->salvage + c->contract;
         r->credits += c->total;
         r->creditsEarned += c->total;
+    }
+    {
+        /* end-of-blind card effects */
+        int i;
+        int best = 0;
+        int bestUse = 0;
+        int cur = r->equip[OD_SLOT_LASER].id;
+        for (i = 0; i < OD_PASSIVE_SLOTS; i++) {
+            if (r->passive[i] != OD_PS_NONE) {
+                r->passiveAge[i]++;
+            }
+        }
+        /* Unstoppable Momentum: weapon = laser equipment; streak counts clears that avoid the most-used one */
+        for (i = 1; i < OD_EQ_COUNT; i++) {
+            if (r->laserUse[i] > bestUse) {
+                bestUse = r->laserUse[i];
+                best = i;
+            }
+        }
+        if (best != 0 && cur != best) {
+            r->momentumStreak = clamp_i(r->momentumStreak + 1, 0, 50);
+        } else {
+            r->momentumStreak = 0;
+        }
+        if (cur > 0 && cur < OD_EQ_COUNT) {
+            r->laserUse[cur]++;
+        }
+        if (kind == OD_BLIND_BOSS) {
+            r->campfireX = 0;
+        }
+        if (od_has_passive(r, OD_PS_ANDROSS_BARGAIN)) {
+            int cand[OD_EQUIP_SLOTS];
+            int nc = 0;
+            for (i = 0; i < OD_EQUIP_SLOTS; i++) {
+                int id = r->equip[i].id;
+                if (is_shop_equip(id) && r->equip[i].level < od_equip_def(id)->maxLevel) {
+                    cand[nc++] = i;
+                }
+            }
+            if (nc > 0) {
+                int pick = cand[od_rand_range(r, nc)];
+                r->equip[pick].level++;
+                r->cash.bargainEquip = r->equip[pick].id;
+            }
+        }
     }
     r->blindState[r->current] = OD_BLIND_CLEARED;
     r->blindsCleared++;
@@ -584,9 +855,9 @@ static int pick_rarity(OdRun* r) {
 
 static int candidate_ok(const OdRun* r, int isPassive, int id) {
     if (isPassive) {
-        return id != OD_PS_NONE && (r->passivePool & (1u << id)) && !od_has_passive(r, id);
+        return id != OD_PS_NONE && !od_has_passive(r, id);
     }
-    if (!is_shop_equip(id) || !(r->equipPool & (1u << id))) {
+    if (!is_shop_equip(id)) {
         return 0;
     }
     return od_equip_level(r, id) < od_equip_def(id)->maxLevel;
@@ -694,6 +965,7 @@ void od_cashout_continue(OdRun* r) {
         return;
     }
     r->rerollCost = 5;
+    r->chaosFree = od_passive_count(r, OD_PS_CHAOS_CONTROL);
     generate_shop(r);
     r->phase = OD_PHASE_SHOP;
 }
@@ -719,6 +991,8 @@ int od_shop_buy(OdRun* r, int index) {
             return 0;
         }
         r->passive[slot] = it->id;
+        r->passiveAge[slot] = 0;
+        retarget(r);
     } else {
         const OdEquipDef* d = od_equip_def(it->id);
         OdEquip* e = &r->equip[d->slot];
@@ -727,9 +1001,11 @@ int od_shop_buy(OdRun* r, int index) {
                 return 0;
             }
             e->level++;
+            r->astroX = clamp_i(r->astroX + 10 * od_passive_count(r, OD_PS_ASTRO_SURVEYOR), 0, 100000);
         } else {
             e->id = it->id;
             e->level = 1;
+            r->expX = clamp_i(r->expX + 25 * od_passive_count(r, OD_PS_EXPERIMENTAL_ENGINE), 0, 100000);
         }
     }
     r->credits -= price;
@@ -742,7 +1018,9 @@ int od_shop_reroll(OdRun* r) {
     if (r->phase != OD_PHASE_SHOP) {
         return 0;
     }
-    if (r->freeRerolls > 0) {
+    if (r->chaosFree > 0) {
+        r->chaosFree--;
+    } else if (r->freeRerolls > 0) {
         r->freeRerolls--;
     } else {
         if (r->credits < r->rerollCost) {
@@ -755,14 +1033,46 @@ int od_shop_reroll(OdRun* r) {
     return 1;
 }
 
+int od_phantom_ready(const OdRun* r, int slot) {
+    int i;
+    if (slot < 0 || slot >= OD_PASSIVE_SLOTS || r->passive[slot] != OD_PS_PHANTOM_SQUADRON || r->passiveAge[slot] < 2) {
+        return 0;
+    }
+    for (i = 0; i < OD_PASSIVE_SLOTS; i++) {
+        if (i != slot && r->passive[i] != OD_PS_NONE && r->passive[i] != OD_PS_PHANTOM_SQUADRON) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
 int od_sell_passive(OdRun* r, int slot) {
     int id;
     if (r->phase != OD_PHASE_SHOP || slot < 0 || slot >= OD_PASSIVE_SLOTS || r->passive[slot] == OD_PS_NONE) {
         return 0;
     }
+    if (od_phantom_ready(r, slot)) {
+        /* sell the Phantom to duplicate a random other card into its slot */
+        int cand[OD_PASSIVE_SLOTS];
+        int nc = 0;
+        int i;
+        for (i = 0; i < OD_PASSIVE_SLOTS; i++) {
+            if (i != slot && r->passive[i] != OD_PS_NONE && r->passive[i] != OD_PS_PHANTOM_SQUADRON) {
+                cand[nc++] = i;
+            }
+        }
+        r->passive[slot] = r->passive[cand[od_rand_range(r, nc)]];
+        r->passiveAge[slot] = 0;
+        retarget(r);
+        refresh_shop(r);
+        return 1;
+    }
     id = r->passive[slot];
     r->credits += od_rarity_base_price(od_passive_def(id)->rarity) / 2;
     r->passive[slot] = OD_PS_NONE;
+    r->passiveAge[slot] = 0;
+    r->campfireX = clamp_i(r->campfireX + 25 * od_passive_count(r, OD_PS_AFTERBURNER_CORE), 0, 100000);
+    retarget(r);
     refresh_shop(r);
     return 1;
 }

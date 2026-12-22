@@ -19,7 +19,7 @@ After the title, pick **NORMAL** (untouched campaign) or **OVERDRIVE**.
 * Small / Big blinds can be **skipped** for a tag (+6 credits or 2 free rerolls) but skip their payout and shop. Bosses carry a **condition** (No Bombs, Frail Combo, Tough Target, Single Laser, Taxman).
 * Build: 4 equipment slots (stackable levels), 5 passive slots, 4 rarities. One death or one missed target ends the run.
   After Ante 8 the targets keep climbing forever (Endless).
-* Reaching deeper antes permanently unlocks more items (kept while the game is open; not saved to disk yet).
+* Every item is available in the shop from the start (rarity only changes how often it shows up).
 
 ## Layout
 | Path | What |

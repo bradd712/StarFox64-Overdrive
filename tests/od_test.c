@@ -57,7 +57,7 @@ static int sim_run(unsigned seed, int skill, int verbose) {
             od_stage_end(&r, &m, !dies);
             break; }
         case OD_PHASE_CASHOUT:
-            CHECK(r.cash.total == r.cash.reward + r.cash.interest + r.cash.overflow + r.cash.salvage, "cash sum");
+            CHECK(r.cash.total == r.cash.reward + r.cash.interest + r.cash.overflow + r.cash.salvage + r.cash.contract, "cash sum");
             od_cashout_continue(&r);
             break;
         case OD_PHASE_SHOP: {
@@ -94,13 +94,10 @@ static void test_shop_rules(void) {
     CHECK(r.phase == OD_PHASE_SHOP, "shop");
     r.credits = 1000;
     for (i = 0; i < OD_SHOP_SIZE; i++) CHECK(r.shop[i].isPassive == (i >= 2), "slot kinds");
-    /* locked items never appear */
     for (i = 0; i < 300; i++) {
         int k; od_shop_reroll(&r);
         for (k = 0; k < OD_SHOP_SIZE; k++) {
             if (!r.shop[k].id) continue;
-            if (r.shop[k].isPassive) CHECK(od_passive_unlock_ante(r.shop[k].id) == 0, "locked passive %d", r.shop[k].id);
-            else CHECK(od_equip_unlock_ante(r.shop[k].id) == 0, "locked equip %d", r.shop[k].id);
         }
         r.credits = 1000;
     }
@@ -156,21 +153,84 @@ static void test_scoring(void) {
     od_skip_blind(&r); CHECK(!od_can_skip(&r) && r.current == 2, "boss unskippable");
 }
 
-static void test_unlocks(void) {
-    OdRun r; OdMeta m; int level;
+static void test_cards(void) {
+    OdRun r; OdMeta m; int level, i, base;
     od_meta_init(&m);
-    CHECK(!(m.equipUnlocked & (1u << OD_EQ_HYPER_CORE)), "hyper locked");
-    od_run_start(&r, &m, 5); r.ante = 3; od_select_blind(&r, &level); od_stage_end(&r, &m, 0);
-    CHECK(m.equipUnlocked & (1u << OD_EQ_HYPER_CORE), "hyper unlocked at ante 3");
-    CHECK(m.passiveUnlocked & (1u << OD_PS_THERMAL_CHARGE), "thermal unlocked");
-    CHECK(m.numNewEquip == 2 && m.numNewPassive == 3, "new counts %d %d", m.numNewEquip, m.numNewPassive);
-    CHECK(m.bestAnte == 3 && m.runsPlayed == 1, "meta");
-    od_run_start(&r, &m, 5); CHECK(r.equipPool & (1u << OD_EQ_HYPER_CORE), "pool carries unlocks");
+    od_run_start(&r, &m, 11);
+    CHECK(od_passive_count(&r, OD_PS_FALCO_EGO) == 0, "none");
+    r.passive[0] = OD_PS_BLUEPRINT; r.passive[1] = OD_PS_FALCO_EGO;
+    CHECK(od_passive_count(&r, OD_PS_FALCO_EGO) == 2, "blueprint copies right: %d", od_passive_count(&r, OD_PS_FALCO_EGO));
+    r.passive[0] = OD_PS_FALCO_EGO; r.passive[1] = OD_PS_BLUEPRINT; r.passive[2] = OD_PS_NONE;
+    CHECK(od_passive_count(&r, OD_PS_FALCO_EGO) == 1, "blueprint with empty right copies nothing");
+
+    /* formation + triple threat context */
+    for (i = 0; i < OD_PASSIVE_SLOTS; i++) r.passive[i] = OD_PS_NONE;
+    od_select_blind(&r, &level);
+    base = od_hud_mult_x100(&r);
+    r.passive[0] = OD_PS_FORMATION_ACE; r.passive[1] = OD_PS_TRIPLE_THREAT;
+    od_event_kills(&r, 3);
+    CHECK(od_hud_mult_x100(&r) >= base + 75 + 800 + 1200, "formation+triple mult %d", od_hud_mult_x100(&r));
+    for (i = 0; i < 10; i++) od_event_tick(&r);
+    CHECK(od_hud_mult_x100(&r) == base + 75 + 800, "burst expires %d", od_hud_mult_x100(&r));
+    for (i = 0; i < 60; i++) od_event_tick(&r);
+    CHECK(r.live.formationKills == 0, "formation expires");
+
+    /* last stand needs 25% of the target and is consumed */
+    r.passive[2] = OD_PS_LAST_STAND;
+    r.live.score = 0;
+    CHECK(!od_try_last_stand(&r), "last stand needs score");
+    r.live.score = r.target[r.current] / 4;
+    CHECK(od_try_last_stand(&r) && !od_has_passive(&r, OD_PS_LAST_STAND), "last stand consumed");
+
+    /* ROB removes tough target */
+    od_run_start(&r, &m, 12);
+    r.bossCond = OD_BOSS_TOUGH_TARGET; r.current = OD_BLIND_BOSS; r.phase = OD_PHASE_BLIND_SELECT;
+    base = od_blind_target_for(r.ante, OD_BLIND_BOSS, OD_BOSS_TOUGH_TARGET);
+    r.passive[0] = OD_PS_ROB_OVERRIDE;
+    od_select_blind(&r, &level);
+    CHECK(r.target[OD_BLIND_BOSS] == od_blind_target_for(r.ante, OD_BLIND_BOSS, OD_BOSS_NONE) && r.target[2] < base, "rob");
+
+    /* phantom */
+    od_run_start(&r, &m, 13);
+    r.phase = OD_PHASE_SHOP;
+    r.passive[0] = OD_PS_PHANTOM_SQUADRON; r.passive[1] = OD_PS_CHAOS_CONTROL;
+    CHECK(!od_phantom_ready(&r, 0), "phantom not ready");
+    r.passiveAge[0] = 2;
+    CHECK(od_phantom_ready(&r, 0) && od_sell_passive(&r, 0) && r.passive[0] == OD_PS_CHAOS_CONTROL && r.passive[1] == OD_PS_CHAOS_CONTROL, "phantom dup");
+
+    /* campfire + experimental */
+    od_run_start(&r, &m, 14);
+    r.phase = OD_PHASE_SHOP; r.credits = 100;
+    r.passive[0] = OD_PS_AFTERBURNER_CORE; r.passive[1] = OD_PS_LUCKY_STAR;
+    od_sell_passive(&r, 1);
+    CHECK(r.campfireX == 25, "campfire %d", r.campfireX);
+}
+
+static void test_no_unlocks(void) {
+    OdRun r; OdMeta m; int level, seen_rare = 0, seen_leg = 0, i, n;
+    od_meta_init(&m);
+    od_run_start(&r, &m, 5);
+    r.ante = 8; r.phase = OD_PHASE_SHOP; r.credits = 1000;
+    for (n = 0; n < 200; n++) {
+        od_cashout_continue(&r); r.phase = OD_PHASE_CASHOUT; od_cashout_continue(&r);
+        for (i = 0; i < OD_SHOP_SIZE; i++) {
+            int id = r.shop[i].id;
+            if (!id) continue;
+            if (r.shop[i].isPassive) { int rar = od_passive_def(id)->rarity; if (rar == OD_RARITY_RARE) seen_rare = 1; if (rar == OD_RARITY_LEGENDARY) seen_leg = 1; }
+        }
+    }
+    (void) level;
+    CHECK(seen_rare && seen_leg, "late-game rarities appear from the start");
+    /* ante 1 shops can already offer rare equipment (Hyper Core / Arc / Cluster / Afterburner) */
+    od_run_start(&r, &m, 9); r.phase = OD_PHASE_CASHOUT; n = 0;
+    for (i = 0; i < 300; i++) { int j; r.phase = OD_PHASE_CASHOUT; od_cashout_continue(&r);
+        for (j = 0; j < 2; j++) if (r.shop[j].id == OD_EQ_HYPER_CORE || r.shop[j].id == OD_EQ_ARC_CANNON) n = 1; }
+    CHECK(n, "hyper/arc offered at ante 1");
 }
 
 int main(void) {
     unsigned s; int hist[40] = {0}, i;
-    test_util(); test_targets(); test_shop_rules(); test_scoring(); test_unlocks();
+    test_util(); test_targets(); test_shop_rules(); test_scoring(); test_cards(); test_no_unlocks();
     for (s = 1; s <= 400; s++) { int a = sim_run(s * 2654435761u, 2 + (int) (s % 6) * 2, 0); hist[a < 39 ? a : 39]++; }
     printf("ante reached histogram:"); for (i = 1; i < 40; i++) if (hist[i]) printf(" %d:%d", i, hist[i]); printf("\n");
     sim_run(1, 6, 1); sim_run(2, 10, 1);

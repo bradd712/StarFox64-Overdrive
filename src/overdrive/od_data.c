@@ -5,43 +5,96 @@
  * ------------------------------------------------------------------------------------------------------------- */
 
 static const OdEquipDef sEquipDefs[OD_EQ_COUNT] = {
-    { OD_EQ_NONE, "Empty", "---", "Nothing equipped.", OD_RARITY_COMMON, OD_SLOT_LASER, 1, 1 },
-    { OD_EQ_BASIC_LASER, "Standard Cannon", "STD", "+2 chips per kill, per level.", OD_RARITY_COMMON, OD_SLOT_LASER, 5, 1 },
+    { OD_EQ_NONE, "Empty", "---", "Nothing equipped.", OD_RARITY_COMMON, OD_SLOT_LASER, 1 },
+    { OD_EQ_BASIC_LASER, "Standard Cannon", "STD", "+2 chips per kill, per level.", OD_RARITY_COMMON, OD_SLOT_LASER, 5 },
     { OD_EQ_TWIN_LENS, "Twin Lens Array", "TWN", "Twin lasers. +4 chips per kill, per level.", OD_RARITY_UNCOMMON,
-      OD_SLOT_LASER, 5, 1 },
+      OD_SLOT_LASER, 5 },
     { OD_EQ_HYPER_CORE, "Hyper Core", "HYP", "Hyper lasers. +6 chips per kill, per level.", OD_RARITY_RARE, OD_SLOT_LASER,
-      4, 0 },
+      4 },
     { OD_EQ_ARC_CANNON, "Arc Cannon", "ARC", "Twin lasers. Every 5th kill adds +25 chips, per level.", OD_RARITY_RARE,
-      OD_SLOT_LASER, 4, 0 },
+      OD_SLOT_LASER, 4 },
     { OD_EQ_BOMB_RACK, "Bomb Rack", "RCK", "Start each stage with 2 bombs, +1 per level.", OD_RARITY_COMMON, OD_SLOT_BOMB,
-      5, 1 },
+      5 },
     { OD_EQ_CLUSTER_BOMB, "Cluster Bomb", "CLB", "Like Bomb Rack. Bomb kills add +3 chips, per level.", OD_RARITY_RARE,
-      OD_SLOT_BOMB, 4, 0 },
-    { OD_EQ_STOCK_HULL, "Stock Hull", "STK", "No bonus.", OD_RARITY_COMMON, OD_SLOT_HULL, 5, 1 },
+      OD_SLOT_BOMB, 4 },
+    { OD_EQ_STOCK_HULL, "Stock Hull", "STK", "No bonus.", OD_RARITY_COMMON, OD_SLOT_HULL, 5 },
     { OD_EQ_ABLATIVE_HULL, "Ablative Hull", "ABL", "Absorbs the first hit of each stage, +1 hit per level.",
-      OD_RARITY_COMMON, OD_SLOT_HULL, 3, 1 },
+      OD_RARITY_COMMON, OD_SLOT_HULL, 3 },
     { OD_EQ_REACTIVE_PLATING, "Reactive Plating", "RPL", "Each hit you take adds +1.0 Mult this blind, per level.",
-      OD_RARITY_UNCOMMON, OD_SLOT_HULL, 4, 1 },
-    { OD_EQ_STOCK_ENGINE, "Stock Thrusters", "THR", "No bonus.", OD_RARITY_COMMON, OD_SLOT_ENGINE, 5, 1 },
-    { OD_EQ_AFTERBURNER, "Afterburner Core", "AFT", "+1 chip per kill, per level, for every 10 s survived this stage.",
-      OD_RARITY_RARE, OD_SLOT_ENGINE, 4, 0 },
+      OD_RARITY_UNCOMMON, OD_SLOT_HULL, 4 },
+    { OD_EQ_STOCK_ENGINE, "Stock Thrusters", "THR", "No bonus.", OD_RARITY_COMMON, OD_SLOT_ENGINE, 5 },
+    { OD_EQ_AFTERBURNER, "Afterburner Thrusters", "AFT", "+1 chip per kill, per level, for every 10 s survived this stage.",
+      OD_RARITY_RARE, OD_SLOT_ENGINE, 4 },
 };
 
 static const OdPassiveDef sPassiveDefs[OD_PS_COUNT] = {
-    { OD_PS_NONE, "Empty", "--", "Nothing equipped.", OD_RARITY_COMMON, 1 },
-    { OD_PS_HOT_STREAK, "Hot Streak", "HS", "x1.5 Mult while your combo is 10 or higher.", OD_RARITY_UNCOMMON, 1 },
-    { OD_PS_THERMAL_CHARGE, "Thermal Charge", "TC", "Bomb kills add +0.5 Mult for the rest of the blind.", OD_RARITY_RARE,
-      0 },
-    { OD_PS_SCRAP_MAGNET, "Scrap Magnet", "SM", "Every 20 kills pays 1 credit.", OD_RARITY_COMMON, 1 },
-    { OD_PS_ACE_PILOT, "Ace Pilot", "AP", "+3 chips per kill until you take a hit.", OD_RARITY_UNCOMMON, 1 },
+    { OD_PS_NONE, "Empty", "--", "Nothing equipped.", OD_RARITY_COMMON },
+    { OD_PS_HOT_STREAK, "Hot Streak", "HS", "x1.5 Mult while your combo is 10 or higher.", OD_RARITY_UNCOMMON },
+    { OD_PS_THERMAL_CHARGE, "Thermal Charge", "TC", "Bomb kills add +0.5 Mult for the rest of the blind.", OD_RARITY_RARE },
+    { OD_PS_SCRAP_MAGNET, "Scrap Magnet", "SM", "Every 20 kills pays 1 credit.", OD_RARITY_COMMON },
+    { OD_PS_ACE_PILOT, "Ace Pilot", "AP", "+3 chips per kill until you take a hit.", OD_RARITY_UNCOMMON },
     { OD_PS_OVERDRIVE_CORE, "Overdrive Core", "OC", "x2 Mult if you have not been hit for 10 seconds.",
-      OD_RARITY_LEGENDARY, 0 },
-    { OD_PS_SALVAGE_CONTRACT, "Salvage Contract", "SC", "+2 credits after every cleared blind.", OD_RARITY_COMMON, 1 },
-    { OD_PS_BANKED, "Banked", "BK", "+1 chip per kill for every 10 credits you hold.", OD_RARITY_UNCOMMON, 0 },
+      OD_RARITY_LEGENDARY },
+    { OD_PS_SALVAGE_CONTRACT, "Salvage Contract", "SC", "+2 credits after every cleared blind.", OD_RARITY_COMMON },
+    { OD_PS_BANKED, "Banked", "BK", "+1 chip per kill for every 10 credits you hold.", OD_RARITY_UNCOMMON },
     { OD_PS_OVERFLOW_VALVE, "Overflow Valve", "OV", "Doubles the credits earned from score over the target.",
-      OD_RARITY_RARE, 0 },
-    { OD_PS_LUCKY_STAR, "Lucky Star", "LS", "1 in 5 kills has its chips doubled.", OD_RARITY_COMMON, 1 },
-    { OD_PS_STEADY_AIM, "Steady Aim", "SA", "Your combo timer lasts 1.5 seconds longer.", OD_RARITY_UNCOMMON, 0 },
+      OD_RARITY_RARE },
+    { OD_PS_LUCKY_STAR, "Lucky Star", "LS", "1 in 5 kills has its chips doubled.", OD_RARITY_COMMON },
+    { OD_PS_STEADY_AIM, "Steady Aim", "SA", "Your combo timer lasts 1.5 seconds longer.", OD_RARITY_UNCOMMON },
+    /* ---- Flight Cards. Mult is shown as the value added to the multiplier (+8 = +8.00). ---- */
+    { OD_PS_FALCO_EGO, "Falco's Ego", "FE", "+3 Mult for every other Flight Card you own.", OD_RARITY_COMMON },
+    { OD_PS_FORMATION_ACE, "Formation Ace", "FA", "+8 Mult while you are scoring a formation (2+ kills in quick succession).",
+      OD_RARITY_COMMON },
+    { OD_PS_TRIPLE_THREAT, "Triple Threat", "TT", "+12 Mult when 3 enemies fall to one attack.", OD_RARITY_COMMON },
+    { OD_PS_DOUBLE_TROUBLE, "Double Trouble", "DT", "+10 Mult once you have killed 2 kinds of enemy this blind.",
+      OD_RARITY_COMMON },
+    { OD_PS_STRAIGHT_SHOOTER, "Straight Shooter", "SS", "+12 Mult after 5 consecutive combo tiers.", OD_RARITY_COMMON },
+    { OD_PS_TARGET_SPECIALIST, "Target Specialist", "TS", "+10 Mult when you clear a whole formation of 5.",
+      OD_RARITY_COMMON },
+    { OD_PS_RESERVE_FUEL, "Reserve Fuel", "RF", "+30 points for every unused bomb when a blind ends.", OD_RARITY_COMMON },
+    { OD_PS_CORNERIAN_CONTRACT, "Cornerian Contract", "CC", "Earn 4 credits after every cleared blind.",
+      OD_RARITY_COMMON },
+    { OD_PS_LUCKY_SHOT, "Lucky Shot", "LK", "Adds a random 0-23 Mult when a blind ends.", OD_RARITY_COMMON },
+    { OD_PS_CHAOS_CONTROL, "Chaos Control", "CH", "One free shop reroll per visit.", OD_RARITY_COMMON },
+
+    { OD_PS_EMPTY_COCKPIT, "Empty Cockpit", "EC", "x1 Mult for every empty Flight Card slot, including this one.",
+      OD_RARITY_UNCOMMON },
+    { OD_PS_FOUR_WING, "Four-Wing Formation", "4W", "Formation and tier cards need 4 instead of 5.", OD_RARITY_UNCOMMON },
+    { OD_PS_REINFORCED_HULL, "Reinforced Hull", "RH", "+250 chips on the clear bonus, but your Arwing has 64 less shield.",
+      OD_RARITY_UNCOMMON },
+    { OD_PS_TIME_DILATION, "Time Dilation", "TD", "Every scoring event is retriggered during Boss Blinds.",
+      OD_RARITY_UNCOMMON },
+    { OD_PS_LUCKY_64, "Lucky Number 64", "64", "Kills with a laser at level 1, 2, 3 or 5 give +8 Mult.",
+      OD_RARITY_UNCOMMON },
+    { OD_PS_ASTRO_SURVEYOR, "Astro Surveyor", "AS", "x0.1 Mult every time you upgrade a piece of equipment.",
+      OD_RARITY_UNCOMMON },
+    { OD_PS_COMBAT_TRAINING, "Combat Training", "CT", "Every kill permanently adds +5 chips per kill this run.",
+      OD_RARITY_UNCOMMON },
+    { OD_PS_REPEAT_OFFENDER, "Repeat Offender", "RO", "x3 Mult in a stage you have already flown this run.",
+      OD_RARITY_UNCOMMON },
+    { OD_PS_SHORTCUT_DRIVE, "Shortcut Drive", "SD", "Combo tiers may be skipped when counting consecutive tiers.",
+      OD_RARITY_UNCOMMON },
+    { OD_PS_EXPERIMENTAL_ENGINE, "Experimental Engine", "EE", "x0.25 Mult every time you add new equipment.",
+      OD_RARITY_UNCOMMON },
+
+    { OD_PS_CLONING_BAY, "Cloning Bay", "CB", "If your first kill of a blind is a lone kill, its chips are added to every kill.",
+      OD_RARITY_RARE },
+    { OD_PS_MOMENTUM, "Unstoppable Momentum", "UM", "x0.2 Mult per blind in a row cleared without your most-used laser.",
+      OD_RARITY_RARE },
+    { OD_PS_CORNERIAN_ARSENAL, "Cornerian Arsenal", "CA", "x1.5 Mult for every Uncommon Flight Card you own.",
+      OD_RARITY_RARE },
+    { OD_PS_AFTERBURNER_CORE, "Afterburner Core", "AC", "x0.25 Mult for every Flight Card sold. Resets after a Boss Blind.",
+      OD_RARITY_RARE },
+    { OD_PS_BLUEPRINT, "Arwing Blueprint", "BP", "Copies the Flight Card to its right.", OD_RARITY_RARE },
+    { OD_PS_ROAD_TO_VENOM, "Road to Venom", "RV", "x0.5 Mult for every wingman rescue this blind.", OD_RARITY_RARE },
+    { OD_PS_LAST_STAND, "Last Stand", "LA", "Survive one lethal hit if you hold 25% of the target. Then it is gone.",
+      OD_RARITY_RARE },
+    { OD_PS_PHANTOM_SQUADRON, "Phantom Squadron", "PS", "After 2 blinds, activate it to duplicate a random Flight Card.",
+      OD_RARITY_RARE },
+
+    { OD_PS_ROB_OVERRIDE, "ROB's Override", "RB", "Disables the condition of every Boss Blind.", OD_RARITY_LEGENDARY },
+    { OD_PS_ANDROSS_BARGAIN, "Andross's Bargain", "AB", "Each cleared blind levels up a random equipped upgrade for free.",
+      OD_RARITY_LEGENDARY },
 };
 
 const OdEquipDef* od_equip_def(int id) {
@@ -141,37 +194,5 @@ const char* od_boss_cond_desc(int cond) {
             return "Lose 3 credits when the blind starts.";
         default:
             return "No special condition.";
-    }
-}
-
-/* Permanent unlocks: items that do not start unlocked appear in shops once a run has reached this ante. */
-int od_equip_unlock_ante(int id) {
-    switch (id) {
-        case OD_EQ_CLUSTER_BOMB:
-            return 2;
-        case OD_EQ_HYPER_CORE:
-            return 3;
-        case OD_EQ_ARC_CANNON:
-            return 4;
-        case OD_EQ_AFTERBURNER:
-            return 5;
-        default:
-            return 0;
-    }
-}
-
-int od_passive_unlock_ante(int id) {
-    switch (id) {
-        case OD_PS_BANKED:
-            return 2;
-        case OD_PS_THERMAL_CHARGE:
-        case OD_PS_STEADY_AIM:
-            return 3;
-        case OD_PS_OVERFLOW_VALVE:
-            return 4;
-        case OD_PS_OVERDRIVE_CORE:
-            return 6;
-        default:
-            return 0;
     }
 }
