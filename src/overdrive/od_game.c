@@ -138,6 +138,8 @@ static void begin_stage(int level) {
 
 static void apply_action(int act, int arg) {
     int level;
+    recomp_printf("[Overdrive] action %d arg %d (phase %d, blind %d, ante %d)\n", act, arg, gOdRun.phase, gOdRun.current,
+                  gOdRun.ante);
     switch (act) {
         case OD_ACT_MODE_NORMAL:
             sMode = OD_MODE_NORMAL;
@@ -261,7 +263,9 @@ RECOMP_HOOK("Game_Update") void od_on_game_update_pre(void) {
         if (want != sShownScreen) {
             sInputLock = 12; /* ignore the pad briefly so a held A cannot act on the new screen */
         }
+        recomp_printf("[Overdrive] building screen %d\n", want);
         od_ui_show_screen(want);
+        recomp_printf("[Overdrive] screen %d ready\n", want);
         sShownScreen = want;
         sUiDirty = 0;
     }
