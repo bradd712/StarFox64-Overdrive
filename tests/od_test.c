@@ -93,7 +93,7 @@ static void test_shop_rules(void) {
     od_cashout_continue(&r);
     CHECK(r.phase == OD_PHASE_SHOP, "shop");
     r.credits = 1000;
-    for (i = 0; i < OD_SHOP_SIZE; i++) CHECK(r.shop[i].isPassive == (i == 2 || i == 3) && r.shop[i].isMod == (i >= 4), "slot kinds");
+    for (i = 0; i < OD_SHOP_SIZE; i++) CHECK(r.shop[i].isPassive + r.shop[i].isMod + r.shop[i].isActive <= 1, "one kind per slot");
     for (i = 0; i < 300; i++) {
         int k; od_shop_reroll(&r);
         for (k = 0; k < OD_SHOP_SIZE; k++) {
@@ -237,6 +237,60 @@ static void test_mods(void) {
     r.mod[1] = OD_MOD_REINFORCED_WINGS; CHECK(od_damage_scale_pct(&r) == 75, "wings");
 }
 
+static void test_abilities(void) {
+    OdRun r; OdMeta m; int level, i, a, kinds[4] = { 0, 0, 0, 0 }, pts;
+    od_meta_init(&m);
+    od_run_start(&r, &m, 31);
+    /* shop slots are fully random: all four kinds show up, in any mix */
+    r.phase = OD_PHASE_SHOP; r.credits = 1000;
+    for (i = 0; i < 300; i++) {
+        int k;
+        r.phase = OD_PHASE_CASHOUT; od_cashout_continue(&r);
+        for (k = 0; k < OD_SHOP_SIZE; k++) if (r.shop[k].id) kinds[r.shop[k].isActive ? 3 : (r.shop[k].isMod ? 2 : (r.shop[k].isPassive ? 1 : 0))]++;
+    }
+    CHECK(kinds[0] && kinds[1] && kinds[2] && kinds[3], "all kinds sold %d %d %d %d", kinds[0], kinds[1], kinds[2], kinds[3]);
+    /* buy + replace + sell */
+    r.phase = OD_PHASE_SHOP; r.credits = 1000;
+    r.shop[0].id = OD_AB_HYPERDRIVE; r.shop[0].isActive = 1; r.shop[0].isPassive = r.shop[0].isMod = 0; r.shop[0].sold = 0;
+    CHECK(od_shop_buy(&r, 0) && r.active == OD_AB_HYPERDRIVE, "buy ability");
+    CHECK(od_sell_active(&r) && r.active == 0, "sell ability");
+    /* bounty hunter: next kill x3 */
+    r.active = OD_AB_BOUNTY_HUNTER;
+    r.phase = OD_PHASE_BLIND_SELECT; od_select_blind(&r, &level);
+    CHECK(od_ability_ready(&r), "ready");
+    od_event_kills(&r, 1); pts = r.live.score;
+    r.live.score = 0; r.live.combo = 0;
+    CHECK(od_activate_ability(&r) == OD_AB_BOUNTY_HUNTER && !od_ability_ready(&r), "fires");
+    od_event_kills(&r, 1);
+    CHECK(r.live.score >= pts * 3 - 3 && r.live.abMark == 0, "x3 kill %d vs %d", r.live.score, pts);
+    for (i = 0; i < 18 * OD_TICKS_PER_SEC; i++) od_event_tick(&r);
+    CHECK(od_ability_ready(&r), "cooldown ends");
+    /* high roller affects exactly 10 kills */
+    r.active = OD_AB_HIGH_ROLLER; r.live.abLeft = r.live.abCooldown = 0;
+    od_activate_ability(&r);
+    CHECK(r.live.abRollLeft == 10 && (r.live.abRollMult == 200 || r.live.abRollMult == 50), "roller");
+    for (i = 0; i < 10; i++) od_event_kills(&r, 1);
+    CHECK(r.live.abRollLeft == 0 && r.live.abLeft == 0, "roller done");
+    /* overdrive shield absorbs a hit and pays out when it ends */
+    r.active = OD_AB_OVERDRIVE_SHIELD; r.live.abLeft = r.live.abCooldown = 0;
+    od_activate_ability(&r);
+    CHECK(od_event_damage(&r) == 1 && r.live.damageTaken == 0, "shield absorbs");
+    a = r.live.score;
+    for (i = 0; i < 6 * OD_TICKS_PER_SEC; i++) od_event_tick(&r);
+    CHECK(r.live.score > a, "burst");
+    /* perfect run: a hit cancels it */
+    r.active = OD_AB_PERFECT_RUN; r.live.abLeft = r.live.abCooldown = 0;
+    od_activate_ability(&r);
+    for (i = 0; i < 4 * OD_TICKS_PER_SEC; i++) od_event_tick(&r);
+    a = od_hud_mult_x100(&r);
+    CHECK(a >= 100 + 150, "perfect run builds mult %d", a);
+    od_event_damage(&r);
+    CHECK(r.live.abLeft == 0, "hit ends perfect run");
+    /* emergency extraction: one charge per blind */
+    r.active = OD_AB_EMERGENCY_EXTRACTION; r.live.abLeft = r.live.abCooldown = 0; r.live.abCharges = 1;
+    CHECK(od_activate_ability(&r) && od_take_heal(&r) == 100 && !od_ability_ready(&r), "extraction");
+}
+
 static void test_no_unlocks(void) {
     OdRun r; OdMeta m; int level, seen_rare = 0, seen_leg = 0, i, n;
     od_meta_init(&m);
@@ -261,7 +315,7 @@ static void test_no_unlocks(void) {
 
 int main(void) {
     unsigned s; int hist[40] = {0}, i;
-    test_util(); test_targets(); test_shop_rules(); test_scoring(); test_cards(); test_mods(); test_no_unlocks();
+    test_util(); test_targets(); test_shop_rules(); test_scoring(); test_cards(); test_mods(); test_abilities(); test_no_unlocks();
     for (s = 1; s <= 400; s++) { int a = sim_run(s * 2654435761u, 2 + (int) (s % 6) * 2, 0); hist[a < 39 ? a : 39]++; }
     printf("ante reached histogram:"); for (i = 1; i < 40; i++) if (hist[i]) printf(" %d:%d", i, hist[i]); printf("\n");
     sim_run(1, 6, 1); sim_run(2, 10, 1);

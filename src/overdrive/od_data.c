@@ -135,6 +135,31 @@ static const OdModDef sModDefs[OD_MOD_COUNT] = {
     { OD_MOD_INFINITE_BOOST, "Infinite Boost", "IN", "Boost and brake never run out of energy.", OD_RARITY_RARE },
 };
 
+static const OdAbilityDef sAbilityDefs[OD_AB_COUNT] = {
+    { OD_ACT_NONE_ID, "No Ability", "--", "Nothing equipped.", OD_RARITY_COMMON, 0, 0, 0 },
+    { OD_AB_BOUNTY_HUNTER, "Bounty Hunter", "BH", "Mark your next kill (10 s): it scores x3. Cooldown 8 s.", OD_RARITY_UNCOMMON,
+      10, 8, 0 },
+    { OD_AB_COMBO_ACCELERATOR, "Combo Accelerator", "CA", "Your combo timer runs at half speed for 10 s. Cooldown 12 s.",
+      OD_RARITY_COMMON, 10, 12, 0 },
+    { OD_AB_HIGH_ROLLER, "High Roller", "HR", "Your next 10 kills all score x2 or x0.5 (coin flip). Cooldown 15 s.",
+      OD_RARITY_RARE, 20, 15, 0 },
+    { OD_AB_OVERKILL, "Overkill", "OK", "For 12 s every kill is worth +20 chips. Cooldown 14 s.", OD_RARITY_UNCOMMON, 12, 14, 0 },
+    { OD_AB_PERFECT_RUN, "Perfect Run", "PR", "12 s: +0.5 Mult per second you stay unhit. A hit ends it. Cooldown 15 s.",
+      OD_RARITY_RARE, 12, 15, 0 },
+    { OD_AB_OVERDRIVE_SHIELD, "Overdrive Shield", "OS", "5 s of invulnerability, then a burst worth 5 kills. Cooldown 20 s.",
+      OD_RARITY_COMMON, 5, 20, 0 },
+    { OD_AB_HYPERDRIVE, "Hyperdrive", "HD", "For 8 s every score is x1.5. Cooldown 16 s.", OD_RARITY_COMMON, 8, 16, 0 },
+    { OD_AB_EMERGENCY_EXTRACTION, "Emergency Extraction", "EX", "Restore 100 shield instantly. One use per blind.",
+      OD_RARITY_RARE, 0, 0, 1 },
+};
+
+const OdAbilityDef* od_ability_def(int id) {
+    if (id < 0 || id >= OD_AB_COUNT) {
+        id = 0;
+    }
+    return &sAbilityDefs[id];
+}
+
 const OdModDef* od_mod_def(int id) {
     if (id < 0 || id >= OD_MOD_COUNT) {
         id = OD_MOD_NONE;

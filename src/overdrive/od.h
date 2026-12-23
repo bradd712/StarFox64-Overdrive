@@ -174,6 +174,31 @@ typedef struct {
     int rarity;
 } OdModDef;
 
+/* Active Abilities: one slot, fired with D-Pad Up during a stage. */
+typedef enum {
+    OD_ACT_NONE_ID,
+    OD_AB_BOUNTY_HUNTER,
+    OD_AB_COMBO_ACCELERATOR,
+    OD_AB_HIGH_ROLLER,
+    OD_AB_OVERKILL,
+    OD_AB_PERFECT_RUN,
+    OD_AB_OVERDRIVE_SHIELD,
+    OD_AB_HYPERDRIVE,
+    OD_AB_EMERGENCY_EXTRACTION,
+    OD_AB_COUNT
+} OdAbilityId;
+
+typedef struct {
+    int id;
+    const char* name;
+    const char* abbr;
+    const char* desc;
+    int rarity;
+    int duration; /* seconds the effect lasts (0 = instant) */
+    int cooldown; /* seconds after the effect ends before it can fire again */
+    int charges;  /* uses per blind (0 = unlimited, cooldown only) */
+} OdAbilityDef;
+
 typedef struct {
     int id;
     const char* name;
@@ -200,6 +225,7 @@ typedef struct {
 typedef struct {
     int isPassive; /* 0 = equipment, 1 = Flight Card */
     int isMod;     /* 1 = Upgrade (isPassive is 0) */
+    int isActive;  /* 1 = Active Ability */
     int id;
     int price;
     int isUpgrade; /* equipment already owned: buying raises its level */
@@ -250,6 +276,15 @@ typedef struct {
     int bombReq; /* bombs the glue should add */
     int emergencyUsed;
     int phoenixUsed;
+
+    /* Active Ability state for this blind (all in 30 Hz ticks) */
+    int abLeft;     /* effect time left */
+    int abCooldown; /* time until it can fire again */
+    int abCharges;
+    int abMark;      /* Bounty Hunter: next kill pays x3 */
+    int abRollLeft;  /* High Roller: kills left */
+    int abRollMult;  /* x100: 200 or 50 */
+    int abPerfect;   /* Perfect Run: ticks without damage */
 } OdLive;
 
 /* Cash-out breakdown shown after a cleared blind. */
@@ -276,6 +311,7 @@ typedef struct {
     OdEquip equip[OD_EQUIP_SLOTS];
     int passive[OD_PASSIVE_SLOTS];
     int mod[OD_MOD_SLOTS];
+    int active; /* equipped Active Ability (OdAbilityId, 0 = none) */
     int bossesCleared;
 
     /* Flight Card state that lasts the whole run */
@@ -321,6 +357,7 @@ typedef struct {
 const OdEquipDef* od_equip_def(int id);
 const OdPassiveDef* od_passive_def(int id);
 const OdModDef* od_mod_def(int id);
+const OdAbilityDef* od_ability_def(int id);
 const char* od_rarity_name(int rarity);
 const char* od_stage_name(int level);
 const char* od_boss_cond_name(int cond);
@@ -355,6 +392,10 @@ int od_free_passive_slot(const OdRun* r);
 int od_has_mod(const OdRun* r, int id);
 int od_free_mod_slot(const OdRun* r);
 int od_sell_mod(OdRun* r, int slot);
+int od_sell_active(OdRun* r);
+int od_activate_ability(OdRun* r);        /* returns the ability id if it fired, else 0 */
+int od_ability_ready(const OdRun* r);     /* 1 = can be fired now */
+int od_ability_seconds_left(const OdRun* r); /* shown on the HUD: effect time, or cooldown */
 
 /* Blind flow. */
 int od_select_blind(OdRun* r, int* outLevel); /* BLIND_SELECT -> STAGE. Returns 1 on success. */

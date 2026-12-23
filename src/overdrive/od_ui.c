@@ -33,7 +33,8 @@ static int sHudVisible = 0;
 
 /* HUD labels */
 static RecompuiResource sHudBlind, sHudScore, sHudMath, sHudCombo, sHudCredits;
-static int sHudSig[8];
+static int sHudSig[10];
+static RecompuiResource sHudAbility;
 
 /* ---- button callbacks ---- */
 
@@ -221,7 +222,13 @@ static void loadout(RecompuiContext c, RecompuiResource parent) {
         od_cat(b, BUF, d->name);
         od_cat(b, BUF, "  L");
         od_cat_int(b, BUF, gOdRun.equip[i].level);
-        chip_line(c, row, b, rarity_color(d->rarity), 288, 1, gOdRun.equip[i].id);
+        chip_line(c, row, b, rarity_color(d->rarity), 226, 1, gOdRun.equip[i].id);
+    }
+    {
+        const OdAbilityDef* ad = od_ability_def(gOdRun.active);
+        b[0] = 0;
+        od_cat(b, BUF, gOdRun.active ? ad->name : "No Active Ability");
+        chip_line(c, row, b, gOdRun.active ? rarity_color(ad->rarity) : &COL_LINE, 262, 4, gOdRun.active);
     }
     row = box(c, panel, 1, 0, 0, 0, 6);
     for (i = 0; i < OD_PASSIVE_SLOTS; i++) {
@@ -443,7 +450,10 @@ static void shop_card(RecompuiContext c, RecompuiResource parent, int i) {
         text(c, card, "SOLD OUT", 18, &COL_DIM);
         return;
     }
-    if (it->isMod) {
+    if (it->isActive) {
+        const OdAbilityDef* d = od_ability_def(it->id);
+        name = d->name; desc = d->desc; rarity = d->rarity; kind = "ACTIVE ABILITY";
+    } else if (it->isMod) {
         const OdModDef* d = od_mod_def(it->id);
         name = d->name; desc = d->desc; rarity = d->rarity; kind = "UPGRADE";
     } else if (it->isPassive) {
@@ -465,7 +475,14 @@ static void shop_card(RecompuiContext c, RecompuiResource parent, int i) {
     text(c, card, b, 11, rarity_color(rarity));
     text(c, card, name, 17, &COL_TEXT);
     text(c, card, desc, 12, &COL_DIM);
-    if (!it->isPassive && !it->isMod) {
+    if (it->isActive) {
+        if (it->replaces) {
+            b[0] = 0;
+            od_cat(b, BUF, "REPLACES ");
+            od_cat(b, BUF, od_ability_def(gOdRun.active)->name);
+            text(c, card, b, 12, &COL_RED);
+        }
+    } else if (!it->isPassive && !it->isMod) {
         b[0] = 0;
         if (it->isUpgrade) {
             od_cat(b, BUF, "UPGRADE TO LEVEL ");
@@ -495,7 +512,7 @@ static void shop_card(RecompuiContext c, RecompuiResource parent, int i) {
         od_cat_int(b, BUF, price);
     }
     if (canBuy) {
-        sNextInfoKind = it->isMod ? 3 : (it->isPassive ? 2 : 1);
+        sNextInfoKind = it->isActive ? 4 : (it->isMod ? 3 : (it->isPassive ? 2 : 1));
         sNextInfoId = it->id;
         button(c, card, b, 1, OD_ACT_BUY, i, -1, 34);
     } else {
@@ -508,7 +525,7 @@ static void side_row(RecompuiContext c, RecompuiResource parent, const char* lab
                      const RecompuiColor* col, int infoKind, int infoId, int act, int arg, const char* btn) {
     char b[BUF];
     RecompuiResource row = box(c, parent, 1, &COL_PANEL2, 5, 4, 6);
-    size(row, -1, 26);
+    size(row, -1, 25);
     recompui_set_align_items(row, ALIGN_ITEMS_CENTER);
     recompui_set_overflow(row, OVERFLOW_HIDDEN);
     outline(row, col, 1);
@@ -563,6 +580,15 @@ static void build_shop_side(RecompuiContext c, RecompuiResource side) {
         }
         side_row(c, panel, id ? d->name : "Empty slot", 0, id ? rarity_color(d->rarity) : &COL_LINE, 2, id, OD_ACT_SELL, i, b);
     }
+    side_label(c, panel, "ACTIVE ABILITY  (D-PAD UP IN STAGE)");
+    {
+        const OdAbilityDef* d = od_ability_def(gOdRun.active);
+        b[0] = 0;
+        od_cat(b, BUF, "SELL +");
+        od_cat_int(b, BUF, od_rarity_base_price(d->rarity) / 2);
+        side_row(c, panel, gOdRun.active ? d->name : "Empty slot", 0,
+                 gOdRun.active ? rarity_color(d->rarity) : &COL_LINE, 4, gOdRun.active, OD_ACT_SELL_ACTIVE, 0, b);
+    }
     side_label(c, panel, "UPGRADES");
     for (i = 0; i < OD_MOD_SLOTS; i++) {
         int id = gOdRun.mod[i];
@@ -574,7 +600,7 @@ static void build_shop_side(RecompuiContext c, RecompuiResource side) {
     }
 
     /* description box: follows the highlighted button (controller) or the hovered one (mouse) */
-    make_info_box(c, side, SHOP_SIDE_W, 96);
+    make_info_box(c, side, SHOP_SIDE_W, 84);
 }
 
 static void build_shop(RecompuiContext c, RecompuiResource body) {
@@ -597,7 +623,7 @@ static void build_shop(RecompuiContext c, RecompuiResource body) {
     for (r = 0; r < 2; r++) {
         row = box(c, left, 1, 0, 0, 0, 12);
         for (col = 0; col < 3; col++) {
-            shop_card(c, row, col * 2 + r);
+            shop_card(c, row, r * 3 + col);
         }
     }
     row = box(c, left, 1, 0, 0, 0, 12);
@@ -694,6 +720,9 @@ static void update_info(int navIndex) {
     } else if (bd->infoKind == 3) {
         const OdModDef* d = od_mod_def(bd->infoId);
         name = d->name; desc = d->desc; rarity = d->rarity; kind = "UPGRADE";
+    } else if (bd->infoKind == 4) {
+        const OdAbilityDef* d = od_ability_def(bd->infoId);
+        name = d->name; desc = d->desc; rarity = d->rarity; kind = "ACTIVE ABILITY";
     }
     if (name == 0) {
         recompui_set_text(sInfoKind, "");
@@ -846,7 +875,7 @@ void od_ui_hud_show(int show) {
     }
     if (show) {
         int i;
-        for (i = 0; i < 8; i++) {
+        for (i = 0; i < 10; i++) {
             sHudSig[i] = -1;
         }
         recompui_show_context(sHudCtx);
@@ -858,7 +887,7 @@ void od_ui_hud_show(int show) {
 
 void od_ui_hud_update(void) {
     const OdRun* r = &gOdRun;
-    int sig[8];
+    int sig[10];
     char b[BUF];
     char t[BUF];
     int i;
@@ -876,7 +905,9 @@ void od_ui_hud_update(void) {
     sig[5] = r->current;
     sig[6] = r->target[r->current];
     sig[7] = r->ante;
-    for (i = 0; i < 8; i++) {
+    sig[8] = r->active;
+    sig[9] = r->active ? (od_ability_ready(r) ? 1000 : od_ability_seconds_left(r) + (r->live.abLeft > 0 ? 500 : 0)) : 0;
+    for (i = 0; i < 10; i++) {
         if (sig[i] != sHudSig[i]) {
             changed = 1;
         }
@@ -918,6 +949,27 @@ void od_ui_hud_update(void) {
     od_cat_int(t, BUF, r->credits);
     recompui_set_text(sHudCredits, t);
 
+    t[0] = 0;
+    if (r->active) {
+        od_cat(t, BUF, "D-PAD UP  ");
+        od_cat(t, BUF, od_ability_def(r->active)->name);
+        if (od_ability_ready(r)) {
+            od_cat(t, BUF, "  READY");
+        } else if (r->live.abLeft > 0) {
+            od_cat(t, BUF, "  ACTIVE ");
+            od_cat_int(t, BUF, od_ability_seconds_left(r));
+            od_cat(t, BUF, "s");
+        } else if (od_ability_def(r->active)->charges > 0 && r->live.abCharges <= 0) {
+            od_cat(t, BUF, "  USED");
+        } else {
+            od_cat(t, BUF, "  ");
+            od_cat_int(t, BUF, od_ability_seconds_left(r));
+            od_cat(t, BUF, "s");
+        }
+    }
+    recompui_set_text(sHudAbility, t);
+    recompui_set_color(sHudAbility, r->active && od_ability_ready(r) ? &COL_GREEN : &COL_DIM);
+
     recompui_close_context(sHudCtx);
 }
 
@@ -958,6 +1010,7 @@ void od_ui_init(void) {
     sHudMath = text(sHudCtx, panel, "", 24, &COL_RED);
     sHudCombo = text(sHudCtx, panel, "", 14, &COL_TEXT);
     sHudCredits = text(sHudCtx, panel, "", 14, &COL_GOLD);
+    sHudAbility = text(sHudCtx, panel, "", 13, &COL_DIM);
     recompui_close_context(sHudCtx);
     recompui_set_context_captures_input(sHudCtx, 0);
     recompui_set_context_captures_mouse(sHudCtx, 0);

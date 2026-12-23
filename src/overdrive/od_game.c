@@ -55,6 +55,7 @@ static Actor* sPrevHelpActor; /* wingman rescue detection (Road to Venom) */
 /* menu input: our own edge detection + a short lockout after each screen change */
 static u16 sPrevHold;
 static int sInputLock;
+static int sPrevDUp; /* D-Pad Up edge detection for the Active Ability */
 static int sActionLock; /* frames during which further UI actions are discarded */
 
 /* ---- action mailbox (UI callbacks -> game thread) ---- */
@@ -175,6 +176,9 @@ static void apply_action(int act, int arg) {
             break;
         case OD_ACT_SELL_MOD:
             od_sell_mod(&gOdRun, arg);
+            break;
+        case OD_ACT_SELL_ACTIVE:
+            od_sell_active(&gOdRun);
             break;
         case OD_ACT_LEAVE:
             od_shop_leave(&gOdRun);
@@ -454,6 +458,18 @@ RECOMP_HOOK_RETURN("Game_Update") void od_on_game_update_post(void) {
     }
 
     od_event_tick(&gOdRun);
+
+    /* Active Ability: D-Pad Up (not used by the stage controls) */
+    {
+        int up = (gControllerHold[0].button & CONT_UP) != 0;
+        if (up && !sPrevDUp && gPlayState == PLAY_UPDATE) {
+            int id = od_activate_ability(&gOdRun);
+            if (id) {
+                recomp_printf("[Overdrive] ability %d fired\n", id);
+            }
+        }
+        sPrevDUp = up;
+    }
 
     dHit = gHitCount - sLastHit;
     sLastHit = gHitCount;

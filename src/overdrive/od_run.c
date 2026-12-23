@@ -313,6 +313,9 @@ static int calc_mult(const OdRun* r, int extra) {
     }
     add = (add / 100) * OD_CARD_MULT_PCT;
 
+    if (L->abPerfect > 0 && L->abLeft > 0 && r->active == OD_AB_PERFECT_RUN) {
+        add += clamp_i((L->abPerfect / OD_TICKS_PER_SEC) * 50, 0, 600);
+    }
     m = 100 + L->combo * 25 + L->flatMultX100 + add + extra;
     m = clamp_i(m, 100, OD_MAX_MULT_X100);
 
@@ -352,6 +355,9 @@ static int calc_mult(const OdRun* r, int extra) {
     }
     if (r->campfireX > 0 && od_has_passive(r, OD_PS_AFTERBURNER_CORE)) {
         m = mulx(m, 100 + r->campfireX);
+    }
+    if (r->active == OD_AB_HYPERDRIVE && L->abLeft > 0) {
+        m = mulx(m, 150);
     }
     if (od_has_mod(r, OD_MOD_ACE_PILOT)) {
         m = mulx(m, 100 + 4 * clamp_i(L->combo, 0, 50));
@@ -470,7 +476,7 @@ void od_event_kills(OdRun* r, int n) {
 
         r->live.kills++;
         r->live.combo++;
-        r->live.comboTimer = od_combo_window(r);
+        r->live.comboTimer = od_combo_window(r) * (r->active == OD_AB_COMBO_ACCELERATOR && r->live.abLeft > 0 ? 2 : 1);
         if (r->live.combo > r->live.bestCombo) {
             r->live.bestCombo = r->live.combo;
         }
@@ -495,6 +501,9 @@ void od_event_kills(OdRun* r, int n) {
         if (od_has_mod(r, OD_MOD_KILL_STREAK)) {
             chips += clamp_i(r->live.combo / 2, 0, 100);
         }
+        if (r->active == OD_AB_OVERKILL && r->live.abLeft > 0) {
+            chips += 20;
+        }
         if (arc > 0) {
             r->live.killsSinceArc++;
             if (r->live.killsSinceArc >= 5) {
@@ -513,6 +522,16 @@ void od_event_kills(OdRun* r, int n) {
         }
         for (rp = 0; rp < reps; rp++) {
             int pts = points_for(chips, calc_mult(r, extra));
+            if (rp == 0 && r->active == OD_AB_BOUNTY_HUNTER && r->live.abMark) {
+                r->live.abMark = 0;
+                pts = clamp_i(pts, 0, OD_MAX_SCORE / 3) * 3;
+            }
+            if (rp == 0 && r->active == OD_AB_HIGH_ROLLER && r->live.abRollLeft > 0) {
+                pts = (clamp_i(pts, 0, OD_MAX_SCORE / 2) * r->live.abRollMult) / 100;
+                if (--r->live.abRollLeft == 0) {
+                    r->live.abLeft = 0;
+                }
+            }
             if (od_has_mod(r, OD_MOD_DOUBLE_OR_NOTHING)) {
                 int roll = od_rand_range(r, 100);
                 if (roll < 25) {
@@ -572,6 +591,13 @@ int od_event_damage(OdRun* r) {
     int plating;
     if (r->phase != OD_PHASE_STAGE) {
         return 0;
+    }
+    if (r->active == OD_AB_OVERDRIVE_SHIELD && r->live.abLeft > 0) {
+        return 1; /* Overdrive Shield absorbs it */
+    }
+    if (r->active == OD_AB_PERFECT_RUN && r->live.abLeft > 0) {
+        r->live.abPerfect = 0;
+        r->live.abLeft = 0; /* a hit ends Perfect Run (the cooldown keeps running) */
     }
     if (r->live.ablativeUsed < od_equip_level(r, OD_EQ_ABLATIVE_HULL)) {
         r->live.ablativeUsed++;
@@ -718,7 +744,27 @@ void od_event_tick(OdRun* r) {
     if (r->live.ticksSinceKill > 6) {
         r->live.burstKills = 0;
     }
-    if (r->live.combo > 0) {
+    /* Active Ability timers */
+    if (r->live.abCooldown > 0) {
+        r->live.abCooldown--;
+    }
+    if (r->live.abLeft > 0) {
+        r->live.abPerfect++;
+        r->live.abLeft--;
+        if (r->live.abLeft == 0) {
+            if (r->active == OD_AB_OVERDRIVE_SHIELD) {
+                int rp2;
+                for (rp2 = 0; rp2 < event_reps(r); rp2++) {
+                    add_points(r, &r->live.scoreSkill,
+                               clamp_i(points_for(od_hud_chips(r), calc_mult(r, 0)), 0, OD_MAX_SCORE / 5) * 5);
+                }
+            }
+            r->live.abMark = 0;
+            r->live.abRollLeft = 0;
+            r->live.abPerfect = 0;
+        }
+    }
+    if (r->live.combo > 0 && !(r->active == OD_AB_COMBO_ACCELERATOR && r->live.abLeft > 0 && (r->live.stageTicks & 1))) {
         r->live.comboTimer--;
         if (r->live.comboTimer <= 0) {
             r->live.combo = 0;
@@ -793,6 +839,7 @@ int od_select_blind(OdRun* r, int* outLevel) {
     L->ticksSinceBomb = OD_FAR_TICKS;
     L->ticksSinceKill = OD_FAR_TICKS;
     L->shieldPct = 100;
+    L->abCharges = od_ability_def(r->active)->charges;
     if (r->stage[r->current] >= 0 && r->stage[r->current] < 31) {
         L->repeatStage = (r->visited >> r->stage[r->current]) & 1;
         r->visited |= 1 << r->stage[r->current];
@@ -1011,6 +1058,9 @@ static int candidate_ok(const OdRun* r, int kind, int id) {
     if (kind == 2) {
         return id != OD_MOD_NONE && !od_has_mod(r, id);
     }
+    if (kind == 3) {
+        return id != 0 && r->active != id;
+    }
     if (!is_shop_equip(id)) {
         return 0;
     }
@@ -1018,7 +1068,8 @@ static int candidate_ok(const OdRun* r, int kind, int id) {
 }
 
 static int item_rarity(int kind, int id) {
-    return kind == 1 ? od_passive_def(id)->rarity : (kind == 2 ? od_mod_def(id)->rarity : od_equip_def(id)->rarity);
+    return kind == 1 ? od_passive_def(id)->rarity :
+           (kind == 2 ? od_mod_def(id)->rarity : (kind == 3 ? od_ability_def(id)->rarity : od_equip_def(id)->rarity));
 }
 
 /* Picks an item of the wanted rarity, falling back down then up the rarity ladder. Returns 0 if nothing fits. */
@@ -1035,9 +1086,9 @@ static int pick_item(OdRun* r, int kind, int rarity, const int* avoid, int numAv
         order[n++] = i;
     }
     for (tier = 0; tier < n; tier++) {
-        int cand[OD_EQ_COUNT + OD_PS_COUNT + OD_MOD_COUNT];
+        int cand[OD_EQ_COUNT + OD_PS_COUNT + OD_MOD_COUNT + OD_AB_COUNT];
         int nc = 0;
-        int count = kind == 1 ? OD_PS_COUNT : (kind == 2 ? OD_MOD_COUNT : OD_EQ_COUNT);
+        int count = kind == 1 ? OD_PS_COUNT : (kind == 2 ? OD_MOD_COUNT : (kind == 3 ? OD_AB_COUNT : OD_EQ_COUNT));
         for (i = 1; i < count; i++) {
             int dup = 0;
             int a;
@@ -1067,6 +1118,9 @@ int od_shop_item_price(const OdRun* r, const OdShopItem* it) {
     if (it->isMod) {
         return od_rarity_base_price(od_mod_def(it->id)->rarity);
     }
+    if (it->isActive) {
+        return od_rarity_base_price(od_ability_def(it->id)->rarity);
+    }
     {
         const OdEquipDef* d = od_equip_def(it->id);
         int level = od_equip_level(r, it->id);
@@ -1084,7 +1138,9 @@ static void refresh_shop(OdRun* r) {
         }
         it->isUpgrade = 0;
         it->replaces = 0;
-        if (!it->isPassive && !it->isMod) {
+        if (it->isActive) {
+            it->replaces = r->active != 0;
+        } else if (!it->isPassive && !it->isMod) {
             const OdEquipDef* d = od_equip_def(it->id);
             if (od_equip_level(r, it->id) > 0) {
                 it->isUpgrade = 1;
@@ -1096,22 +1152,44 @@ static void refresh_shop(OdRun* r) {
     }
 }
 
+/* Every shop slot independently rolls what kind of item it sells: any mix is possible. */
+static int pick_kind(OdRun* r) {
+    int roll = od_rand_range(r, 100);
+    if (roll < 25) {
+        return 0; /* equipment */
+    }
+    if (roll < 55) {
+        return 1; /* Flight Card */
+    }
+    if (roll < 85) {
+        return 2; /* Upgrade */
+    }
+    return 3; /* Active Ability */
+}
+
 static void generate_shop(OdRun* r) {
     int i;
-    int used[3][2] = { { 0, 0 }, { 0, 0 }, { 0, 0 } };
+    int used[4][OD_SHOP_SIZE];
+    int usedN[4] = { 0, 0, 0, 0 };
     for (i = 0; i < OD_SHOP_SIZE; i++) {
         OdShopItem* it = &r->shop[i];
-        int kind = i < 2 ? 0 : (i < 4 ? 1 : 2);
-        int idx = i - kind * 2;
+        int kind = pick_kind(r);
         int id;
+        int tries;
         it->sold = 0;
+        id = pick_item(r, kind, pick_rarity(r), used[kind], usedN[kind]);
+        for (tries = 1; id == 0 && tries < 4; tries++) { /* that kind is exhausted: try the next one */
+            kind = (kind + 1) % 4;
+            id = pick_item(r, kind, pick_rarity(r), used[kind], usedN[kind]);
+        }
         it->isPassive = kind == 1;
         it->isMod = kind == 2;
-        id = pick_item(r, kind, pick_rarity(r), used[kind], idx);
+        it->isActive = kind == 3;
         it->id = id;
-        used[kind][idx] = id;
         if (id == 0) {
-            it->sold = 1; /* nothing left to offer */
+            it->sold = 1;
+        } else {
+            used[kind][usedN[kind]++] = id;
         }
     }
     refresh_shop(r);
@@ -1142,7 +1220,9 @@ int od_shop_buy(OdRun* r, int index) {
     if (r->credits < price) {
         return 0;
     }
-    if (it->isMod) {
+    if (it->isActive) {
+        r->active = it->id; /* replaces whatever was equipped */
+    } else if (it->isMod) {
         int slot = od_free_mod_slot(r);
         if (slot < 0) {
             return 0;
@@ -1203,6 +1283,57 @@ int od_sell_mod(OdRun* r, int slot) {
     r->credits += od_rarity_base_price(od_mod_def(r->mod[slot])->rarity) / 2;
     r->mod[slot] = OD_MOD_NONE;
     return 1;
+}
+
+int od_sell_active(OdRun* r) {
+    if (r->phase != OD_PHASE_SHOP || r->active == 0) {
+        return 0;
+    }
+    r->credits += od_rarity_base_price(od_ability_def(r->active)->rarity) / 2;
+    r->active = 0;
+    return 1;
+}
+
+int od_ability_ready(const OdRun* r) {
+    const OdAbilityDef* d = od_ability_def(r->active);
+    if (r->phase != OD_PHASE_STAGE || r->active == 0 || r->live.abLeft > 0 || r->live.abCooldown > 0) {
+        return 0;
+    }
+    return d->charges == 0 || r->live.abCharges > 0;
+}
+
+int od_ability_seconds_left(const OdRun* r) {
+    int t = r->live.abLeft > 0 ? r->live.abLeft : r->live.abCooldown;
+    return (t + OD_TICKS_PER_SEC - 1) / OD_TICKS_PER_SEC;
+}
+
+int od_activate_ability(OdRun* r) {
+    const OdAbilityDef* d = od_ability_def(r->active);
+    OdLive* L = &r->live;
+    if (!od_ability_ready(r)) {
+        return 0;
+    }
+    if (d->charges > 0) {
+        L->abCharges--;
+    }
+    L->abLeft = d->duration * OD_TICKS_PER_SEC;
+    L->abCooldown = (d->duration + d->cooldown) * OD_TICKS_PER_SEC;
+    L->abPerfect = 0;
+    switch (r->active) {
+        case OD_AB_BOUNTY_HUNTER:
+            L->abMark = 1;
+            break;
+        case OD_AB_HIGH_ROLLER:
+            L->abRollLeft = 10;
+            L->abRollMult = od_rand_range(r, 2) ? 200 : 50;
+            break;
+        case OD_AB_EMERGENCY_EXTRACTION:
+            L->healReq = clamp_i(L->healReq + 100, 0, 255);
+            break;
+        default:
+            break;
+    }
+    return r->active;
 }
 
 int od_phantom_ready(const OdRun* r, int slot) {
