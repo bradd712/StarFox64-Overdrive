@@ -213,6 +213,7 @@ static void loadout(RecompuiContext c, RecompuiResource parent) {
     RecompuiResource panel = box(c, parent, 0, &COL_PANEL, 10, 10, 6);
     RecompuiResource row;
 
+    size(panel, 1192, -1);
     row = box(c, panel, 1, 0, 0, 0, 6);
     for (i = 0; i < OD_EQUIP_SLOTS; i++) {
         const OdEquipDef* d = od_equip_def(gOdRun.equip[i].id);
@@ -270,17 +271,18 @@ static void blind_card(RecompuiContext c, RecompuiResource parent, int i) {
     int isCurrent = (i == gOdRun.current) && state == OD_BLIND_UPCOMING;
     int boss = i == OD_BLIND_BOSS;
     const RecompuiColor* accent = boss ? &COL_CRIMSON : (i == 1 ? &COL_GOLD : &COL_CYAN);
-    RecompuiResource card = box(c, parent, 0, isCurrent ? &COL_PANEL2 : &COL_PANEL, 12, 18, 8);
+    RecompuiResource card = box(c, parent, 0, isCurrent ? &COL_PANEL2 : &COL_PANEL, 12, 14, 4);
 
-    size(card, 400, 320);
+    size(card, 384, 332);
+    recompui_set_overflow(card, OVERFLOW_HIDDEN);
     outline(card, isCurrent ? accent : &COL_LINE, isCurrent ? 3 : 1);
     if (!isCurrent) {
         recompui_set_opacity(card, 0.7f);
     }
-    text(c, card, names[i], 22, accent);
-    text(c, card, od_stage_name(gOdRun.stage[i]), 30, &COL_TEXT);
+    text(c, card, names[i], 20, accent);
+    text(c, card, od_stage_name(gOdRun.stage[i]), 26, &COL_TEXT);
     num(b, gOdRun.target[i]);
-    stat(c, card, "SCORE TARGET", b, &COL_CYAN, 34);
+    stat(c, card, "SCORE TARGET", b, &COL_CYAN, 30);
     b[0] = 0;
     od_cat(b, BUF, "REWARD  +");
     od_cat_int(b, BUF, od_blind_reward(i));
@@ -292,12 +294,12 @@ static void blind_card(RecompuiContext c, RecompuiResource parent, int i) {
     }
     spacer(c, card);
     if (isCurrent) {
-        button(c, card, "SELECT", 1, OD_ACT_SELECT, 0, -1, 48);
+        button(c, card, "SELECT", 1, OD_ACT_SELECT, 0, -1, 44);
         if (od_can_skip(&gOdRun)) {
             b[0] = 0;
             od_cat(b, BUF, "SKIP   ");
             od_cat(b, BUF, gOdRun.tag[i] == OD_TAG_CREDITS ? "+6 CREDITS" : "+2 FREE REROLLS");
-            button(c, card, b, 0, OD_ACT_SKIP, 0, -1, 40);
+            button(c, card, b, 0, OD_ACT_SKIP, 0, -1, 34);
         } else if (boss) {
             text(c, card, "Boss blinds cannot be skipped.", 13, &COL_DIM);
         }
@@ -326,24 +328,18 @@ static void build_blind(RecompuiContext c, RecompuiResource body) {
         od_cat(b, BUF, " / ");
         od_cat_int(b, BUF, OD_ANTES_BEFORE_ENDLESS);
     }
+    od_cat(b, BUF, "     RUN SCORE ");
+    od_cat_int(b, BUF, gOdRun.runScore);
     header_row(c, body, b, &COL_GOLD);
-    recompui_set_gap(body, PX(14), UNIT_DP);
+    recompui_set_gap(body, PX(10), UNIT_DP);
 
-    row = box(c, body, 1, 0, 0, 0, 24);
+    row = box(c, body, 1, 0, 0, 0, 20);
     recompui_set_justify_content(row, JUSTIFY_CONTENT_CENTER);
     for (i = 0; i < OD_BLINDS_PER_ANTE; i++) {
         blind_card(c, row, i);
     }
     loadout(c, body);
-    make_info_box(c, body, 1196, 64);
-    num(b, gOdRun.runScore);
-    {
-        char t[BUF];
-        t[0] = 0;
-        od_cat(t, BUF, "RUN SCORE ");
-        od_cat(t, BUF, b);
-        text(c, body, t, 14, &COL_DIM);
-    }
+    make_info_box(c, body, 1192, 76);
 }
 
 static void build_cashout(RecompuiContext c, RecompuiResource body) {
