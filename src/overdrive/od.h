@@ -160,6 +160,9 @@ typedef enum {
     OD_MOD_LAST_STAND_CRIT,
     OD_MOD_INF_BOMBARDMENT,
     OD_MOD_INF_PAYLOAD,
+    /* boost & engine */
+    OD_MOD_RAPID_RECHARGE,
+    OD_MOD_INFINITE_BOOST,
     OD_MOD_COUNT
 } OdModId;
 

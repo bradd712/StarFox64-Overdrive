@@ -55,6 +55,7 @@ static Actor* sPrevHelpActor; /* wingman rescue detection (Road to Venom) */
 /* menu input: our own edge detection + a short lockout after each screen change */
 static u16 sPrevHold;
 static int sInputLock;
+static int sActionLock; /* frames during which further UI actions are discarded */
 
 /* ---- action mailbox (UI callbacks -> game thread) ---- */
 #define OD_MAILBOX_SIZE 16
@@ -227,12 +228,20 @@ static int in_stage(void) {
 RECOMP_HOOK("Game_Update") void od_on_game_update_pre(void) {
     int want;
 
-    while (sMailTail != sMailHead) {
+    /* One UI action per cooldown window, and none while the screen is (re)building: double clicks, a held button
+     * and clicks on a screen that no longer exists are all dropped instead of being applied twice. */
+    if (sActionLock > 0) {
+        sActionLock--;
+        sMailTail = sMailHead;
+    } else if (sMailTail != sMailHead) {
         int t = sMailTail;
         int act = sMailAct[t];
         int arg = sMailArg[t];
-        sMailTail = (t + 1) % OD_MAILBOX_SIZE;
-        apply_action(act, arg);
+        sMailTail = sMailHead; /* the rest of the queue is duplicates */
+        if (!sUiDirty && wanted_screen() == sShownScreen && act != OD_ACT_NONE) {
+            apply_action(act, arg);
+            sActionLock = 8;
+        }
     }
 
     /* soft reset / back to title: drop the mode so the select screen shows again next time */
@@ -489,6 +498,16 @@ RECOMP_HOOK_RETURN("Game_Update") void od_on_game_update_post(void) {
                 gBombCount[0] = 9;
             }
             sLastBombs = gBombCount[0]; /* a free bomb is not a bomb being used */
+        }
+        /* Boost & Engine upgrades work on the boost meter (0 = full energy, 90 = exhausted) */
+        if (od_has_mod(&gOdRun, OD_MOD_INFINITE_BOOST)) {
+            pl->boostMeter = 0.0f;
+            pl->boostCooldown = false;
+        } else if (od_has_mod(&gOdRun, OD_MOD_RAPID_RECHARGE) && pl->boostMeter > 0.0f) {
+            pl->boostMeter -= 1.0f;
+            if (pl->boostMeter < 0.0f) {
+                pl->boostMeter = 0.0f;
+            }
         }
         /* Reinforced Hull lowers the ceiling; clamp to it */
         if (pl->shields > maxSh) {

@@ -131,6 +131,8 @@ static const OdModDef sModDefs[OD_MOD_COUNT] = {
     { OD_MOD_LAST_STAND_CRIT, "Last Stand (Crit)", "LS", "x2 Mult while your shield is under 25%.", OD_RARITY_RARE },
     { OD_MOD_INF_BOMBARDMENT, "Infinite Bombardment", "IB", "Every 12 kills creates a free bomb.", OD_RARITY_UNCOMMON },
     { OD_MOD_INF_PAYLOAD, "Infinite Payload", "IP", "Regain 1 bomb every 20 seconds.", OD_RARITY_COMMON },
+    { OD_MOD_RAPID_RECHARGE, "Rapid Recharge", "RR", "Boost energy recovers much faster.", OD_RARITY_COMMON },
+    { OD_MOD_INFINITE_BOOST, "Infinite Boost", "IN", "Boost and brake never run out of energy.", OD_RARITY_RARE },
 };
 
 const OdModDef* od_mod_def(int id) {

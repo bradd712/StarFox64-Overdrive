@@ -178,13 +178,33 @@ static void header_row(RecompuiContext c, RecompuiResource parent, const char* t
 }
 
 /* One-line summary chip used on the blind screen: fixed height so nothing can overlap. */
-static void chip_line(RecompuiContext c, RecompuiResource row, const char* label, const RecompuiColor* line, float w) {
-    RecompuiResource chip = box(c, row, 1, &COL_PANEL2, 6, 6, 0);
-    size(chip, w, 30);
-    recompui_set_align_items(chip, ALIGN_ITEMS_CENTER);
-    recompui_set_overflow(chip, OVERFLOW_HIDDEN);
-    outline(chip, line, 1);
-    text(c, chip, label, 13, line == &COL_LINE ? &COL_DIM : &COL_TEXT);
+static void chip_line(RecompuiContext c, RecompuiResource row, const char* label, const RecompuiColor* line, float w,
+                      int infoKind, int infoId) {
+    if (infoId != 0) { /* owned item: a (do-nothing) button so it can be highlighted and read */
+        RecompuiResource e;
+        sBuildLate = 1;
+        sNextInfoKind = infoKind;
+        sNextInfoId = infoId;
+        e = button(c, row, label, 0, OD_ACT_NONE, 0, w, 30);
+        sBuildLate = 0;
+        outline(e, line, 1);
+    } else {
+        RecompuiResource chip = box(c, row, 1, &COL_PANEL2, 6, 6, 0);
+        size(chip, w, 30);
+        recompui_set_align_items(chip, ALIGN_ITEMS_CENTER);
+        outline(chip, line, 1);
+        text(c, chip, label, 13, &COL_DIM);
+    }
+}
+
+static void make_info_box(RecompuiContext c, RecompuiResource parent, float w, float h) {
+    RecompuiResource info = box(c, parent, 0, &COL_PANEL, 10, 12, 4);
+    size(info, w, h);
+    recompui_set_overflow(info, OVERFLOW_HIDDEN);
+    outline(info, &COL_LINE, 1);
+    sInfoKind = text(c, info, "", 11, &COL_DIM);
+    sInfoName = text(c, info, "Highlight an item to read it.", 16, &COL_TEXT);
+    sInfoDesc = text(c, info, "", 12, &COL_DIM);
 }
 
 static void loadout(RecompuiContext c, RecompuiResource parent) {
@@ -200,19 +220,19 @@ static void loadout(RecompuiContext c, RecompuiResource parent) {
         od_cat(b, BUF, d->name);
         od_cat(b, BUF, "  L");
         od_cat_int(b, BUF, gOdRun.equip[i].level);
-        chip_line(c, row, b, rarity_color(d->rarity), 288);
+        chip_line(c, row, b, rarity_color(d->rarity), 288, 1, gOdRun.equip[i].id);
     }
     row = box(c, panel, 1, 0, 0, 0, 6);
     for (i = 0; i < OD_PASSIVE_SLOTS; i++) {
         int id = gOdRun.passive[i];
         const OdPassiveDef* d = od_passive_def(id);
-        chip_line(c, row, id ? d->name : "Empty Flight Card slot", id ? rarity_color(d->rarity) : &COL_LINE, 226);
+        chip_line(c, row, id ? d->name : "Empty Flight Card slot", id ? rarity_color(d->rarity) : &COL_LINE, 226, 2, id);
     }
     row = box(c, panel, 1, 0, 0, 0, 6);
     for (i = 0; i < OD_MOD_SLOTS; i++) {
         int id = gOdRun.mod[i];
         const OdModDef* d = od_mod_def(id);
-        chip_line(c, row, id ? d->name : "Empty Upgrade slot", id ? rarity_color(d->rarity) : &COL_LINE, 288);
+        chip_line(c, row, id ? d->name : "Empty Upgrade slot", id ? rarity_color(d->rarity) : &COL_LINE, 288, 3, id);
     }
 }
 
@@ -315,6 +335,7 @@ static void build_blind(RecompuiContext c, RecompuiResource body) {
         blind_card(c, row, i);
     }
     loadout(c, body);
+    make_info_box(c, body, 1196, 64);
     num(b, gOdRun.runScore);
     {
         char t[BUF];
@@ -521,7 +542,6 @@ static void build_shop_side(RecompuiContext c, RecompuiResource side) {
     char sub[BUF];
     int i;
     RecompuiResource panel = box(c, side, 0, &COL_PANEL, 10, 10, 3);
-    RecompuiResource info;
 
     size(panel, SHOP_SIDE_W, -1);
     side_label(c, panel, "EQUIPMENT");
@@ -558,13 +578,7 @@ static void build_shop_side(RecompuiContext c, RecompuiResource side) {
     }
 
     /* description box: follows the highlighted button (controller) or the hovered one (mouse) */
-    info = box(c, side, 0, &COL_PANEL, 10, 12, 4);
-    size(info, SHOP_SIDE_W, 96);
-    recompui_set_overflow(info, OVERFLOW_HIDDEN);
-    outline(info, &COL_LINE, 1);
-    sInfoKind = text(c, info, "", 11, &COL_DIM);
-    sInfoName = text(c, info, "Highlight an item to read it.", 16, &COL_TEXT);
-    sInfoDesc = text(c, info, "", 12, &COL_DIM);
+    make_info_box(c, side, SHOP_SIDE_W, 96);
 }
 
 static void build_shop(RecompuiContext c, RecompuiResource body) {
