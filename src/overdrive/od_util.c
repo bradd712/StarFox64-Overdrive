@@ -86,3 +86,26 @@ void od_cat_fixed2(char* dst, int size, int valueX100) {
     tmp[3] = '\0';
     od_cat(dst, size, tmp);
 }
+
+/* Largest font size (design px) between minPx and maxPx at which `s` fits in boxW design px over at most maxLines
+ * lines. Bold text averages about 0.56 of its size per character; wrapping is preferred, so a size is accepted as soon as
+ * the wrapped line count fits. Returns minPx when nothing fits (the box clips instead of overflowing). */
+int od_fit_font(const char* s, int boxW, int maxLines, int maxPx, int minPx) {
+    int len = od_strlen(s);
+    int px;
+    if (boxW <= 0 || maxLines <= 0 || len == 0) {
+        return maxPx;
+    }
+    for (px = maxPx; px > minPx; px--) {
+        int perLine = boxW * 100 / (px * 56);
+        int lines;
+        if (perLine < 1) {
+            continue;
+        }
+        lines = (len + perLine - 1) / perLine;
+        if (lines <= maxLines) {
+            return px;
+        }
+    }
+    return minPx;
+}

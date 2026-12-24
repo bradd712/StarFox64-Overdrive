@@ -190,6 +190,29 @@ typedef enum {
     OD_AB_OVERDRIVE_SHIELD,
     OD_AB_HYPERDRIVE,
     OD_AB_EMERGENCY_EXTRACTION,
+    OD_AB_TRUE_LASER,
+    OD_AB_CLUSTER_BOMB,
+    OD_AB_TESLA_CANNON,
+    OD_AB_ORBITAL_STRIKE,
+    OD_AB_RAILGUN,
+    OD_AB_SWARM_MISSILES,
+    OD_AB_DEAD_EYE,
+    OD_AB_TIME_BREAK,
+    OD_AB_GHOST_PROTOCOL,
+    OD_AB_GRAVITY_WELL,
+    OD_AB_FALCO,
+    OD_AB_SLIPPY,
+    OD_AB_PEPPY,
+    OD_AB_LAST_CALL,
+    OD_AB_WING_FORMATION,
+    OD_AB_TARGET_DESIGNATION,
+    OD_AB_WINGMAN_BARRAGE,
+    OD_AB_PHANTOM_SQUADRON,
+    OD_AB_ENERGY_ABSORPTION,
+    OD_AB_CHRONO_REWIND,
+    OD_AB_NOVA_BURST,
+    OD_AB_WARP_STEP,
+    OD_AB_HIJACK_PROTOCOL,
     OD_AB_COUNT
 } OdAbilityId;
 
@@ -286,7 +309,12 @@ typedef struct {
     int abLeft;     /* effect time left */
     int abCooldown; /* time until it can fire again */
     int abCharges;
-    int abMark;      /* Bounty Hunter: next kill pays x3 */
+    int abMark;      /* Bounty Hunter / Target Designation: next kill pays x3 */
+    int killsSinceHijack;
+    int abAccum;     /* Dead Eye: points earned while it was marking */
+    int abAbsorb;    /* Peppy: hits left to intercept */
+    int abCharge;    /* Energy Absorption: stored hits */
+    int shieldHist[8]; /* Chrono Rewind: shield sampled once a second */
     int abRollLeft;  /* High Roller: kills left */
     int abRollMult;  /* x100: 200 or 50 */
     int abPerfect;   /* Perfect Run: ticks without damage */
@@ -388,6 +416,7 @@ int od_fmt_int(char* out, int outSize, int value);
 /* Appends src to dst (dst has `size` bytes total). */
 void od_cat(char* dst, int size, const char* src);
 void od_cat_int(char* dst, int size, int value);
+int od_fit_font(const char* s, int boxW, int maxLines, int maxPx, int minPx);
 void od_cat_fixed2(char* dst, int size, int valueX100); /* 650 -> "6.50" */
 int od_strlen(const char* s);
 
@@ -430,6 +459,7 @@ void od_shop_leave(OdRun* r);                        /* SHOP -> BLIND_SELECT (ad
 /* Shop. */
 int od_shop_buy(OdRun* r, int index); /* returns 1 on success */
 int od_shop_reroll(OdRun* r);
+int od_run_validate(OdRun* r); /* repairs impossible values (negative credits, bad ids); returns how many it fixed */
 int od_sell_passive(OdRun* r, int slot); /* a ready Phantom Squadron duplicates a card instead of selling */
 int od_phantom_ready(const OdRun* r, int slot);
 int od_shop_item_price(const OdRun* r, const OdShopItem* it);

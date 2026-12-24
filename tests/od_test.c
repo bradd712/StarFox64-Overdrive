@@ -110,7 +110,7 @@ static void test_shop_rules(void) {
     for (i = 0; i < OD_PASSIVE_SLOTS; i++) r.passive[i] = OD_PS_LUCKY_STAR;
     r.credits = 1000;
     CHECK(od_free_passive_slot(&r) == -1, "full");
-    r.shop[2].id = OD_PS_HOT_STREAK; r.shop[2].isPassive = 1; r.shop[2].sold = 0;
+    r.shop[2].id = OD_PS_HOT_STREAK; r.shop[2].isPassive = 1; r.shop[2].isMod = 0; r.shop[2].isActive = 0; r.shop[2].sold = 0;
     CHECK(!od_shop_buy(&r, 2), "buy with full slots");
     r.credits = 0; od_sell_passive(&r, 0); CHECK(r.credits == 2 && r.passive[0] == OD_PS_NONE, "sell half: %d", r.credits);
 }
@@ -303,6 +303,108 @@ static void test_debug_mode(void) {
     od_debug_set(&r, 1);
     for (i = 0; i < 50; i++) { r.phase = OD_PHASE_STAGE; od_stage_end(&r, &m, 0); if (r.phase == OD_PHASE_RUN_OVER) break; }
     CHECK(m.runsPlayed == 0 && m.bestScore == 0, "meta untouched %d", m.runsPlayed);
+}
+
+static void test_shop_fuzz(void) {
+    unsigned int rng = 12345u;
+    int k, i;
+    for (k = 0; k < 60; k++) {
+        OdRun r; OdMeta m; int level;
+        od_meta_init(&m);
+        od_run_start(&r, &m, 5000 + k);
+        r.phase = OD_PHASE_BLIND_SELECT;
+        od_select_blind(&r, &level);
+        r.live.score = r.target[r.current] + 100;
+        od_stage_end(&r, &m, 1);
+        od_cashout_continue(&r);
+        for (i = 0; i < 4000; i++) {
+            int before = r.credits;
+            rng = rng * 1664525u + 1013904223u;
+            if (r.phase != OD_PHASE_SHOP) break;
+            switch ((rng >> 16) % 8) {
+                case 0: case 1: case 2: {
+                    int idx = (int) ((rng >> 8) % OD_SHOP_SIZE);
+                    int price = od_shop_item_price(&r, &r.shop[idx]);
+                    int wasSold = r.shop[idx].sold;
+                    int ok = od_shop_buy(&r, idx);
+                    if (ok) { CHECK(!wasSold, "bought a sold item"); CHECK(r.credits == before - price, "credits %d vs %d-%d", r.credits, before, price); }
+                    else CHECK(r.credits == before, "failed buy changed credits");
+                    /* the same press twice in a row must not buy twice */
+                    if (ok) CHECK(!od_shop_buy(&r, idx), "double buy");
+                    break; }
+                case 3: od_shop_reroll(&r); break;
+                case 4: od_sell_passive(&r, (int) ((rng >> 8) % OD_PASSIVE_SLOTS)); break;
+                case 5: od_sell_mod(&r, (int) ((rng >> 8) % OD_MOD_SLOTS)); break;
+                case 6: od_sell_active(&r); break;
+                case 7: r.credits += 20; break;
+            }
+            CHECK(od_run_validate(&r) == 0, "invalid state after op at step %d", i);
+        }
+    }
+}
+
+static void test_fit_font(void) {
+    int i;
+    CHECK(od_fit_font("Short", 200, 1, 17, 12) == 17, "short text keeps its size");
+    CHECK(od_fit_font("A very long upgrade name that cannot possibly fit on one line", 200, 1, 17, 12) == 12, "long text shrinks to the minimum");
+    CHECK(od_fit_font("A long description that wraps over two lines but fits", 220, 3, 12, 9) >= 9, "wrapping preferred");
+    for (i = 1; i < OD_PS_COUNT; i++) {
+        const OdPassiveDef* d = od_passive_def(i);
+        int px = od_fit_font(d->desc, 220, 6, 12, 9);
+        CHECK(px >= 9 && px <= 12, "font in range");
+    }
+}
+
+static void test_all_abilities(void) {
+    int id, i;
+    for (id = 1; id < OD_AB_COUNT; id++) {
+        OdRun r; OdMeta m; int level, fired = 0, tookHits = 0;
+        od_meta_init(&m);
+        od_run_start(&r, &m, 300 + id);
+        r.active = id;
+        r.phase = OD_PHASE_BLIND_SELECT;
+        od_select_blind(&r, &level);
+        r.live.shieldPct = 60;
+        for (i = 0; i < 2400; i++) {
+            int before;
+            if (i % 5 == 0) od_event_kills(&r, 1 + i % 3);
+            if (i % 40 == 0 && od_ability_ready(&r)) { CHECK(od_activate_ability(&r) == id, "activate %d", id); fired++; }
+            if (i % 55 == 0) { before = r.live.damageTaken; od_event_damage(&r); if (r.live.damageTaken > before) tookHits++; }
+            od_event_tick(&r);
+            CHECK(r.live.score == r.live.scoreCombat + r.live.scoreSkill + r.live.scoreObjective, "buckets ability %d", id);
+            CHECK(r.live.score >= 0 && r.credits >= 0 && r.live.abLeft >= 0 && r.live.abCooldown >= 0, "ranges ability %d", id);
+            CHECK(r.live.histCount <= OD_HIST, "hist");
+            od_take_heal(&r); od_take_bombs(&r);
+        }
+        CHECK(fired >= 1, "ability %d never became ready (%d)", id, fired);
+        CHECK(od_run_validate(&r) == 0, "state after ability %d", id);
+    }
+    {
+        /* specific behaviours */
+        OdRun r; OdMeta m; int level, before, a, b;
+        od_meta_init(&m);
+        od_run_start(&r, &m, 99);
+        r.active = OD_AB_GHOST_PROTOCOL; r.phase = OD_PHASE_BLIND_SELECT; od_select_blind(&r, &level);
+        od_activate_ability(&r);
+        before = r.live.damageTaken; od_event_damage(&r);
+        CHECK(r.live.damageTaken == before, "ghost protocol ignores hits");
+        r.active = OD_AB_PEPPY; r.live.abLeft = 0; r.live.abCooldown = 0; od_activate_ability(&r);
+        for (a = 0; a < 3; a++) { before = r.live.damageTaken; od_event_damage(&r); CHECK(r.live.damageTaken == before, "peppy intercepts %d", a); }
+        before = r.live.damageTaken; od_event_damage(&r); CHECK(r.live.damageTaken == before + 1, "peppy is spent after 3");
+        r.active = OD_AB_CLUSTER_BOMB; r.live.abLeft = 0; r.live.abCooldown = 0; r.live.bombReq = 0;
+        od_activate_ability(&r); CHECK(r.live.bombReq == 3, "cluster bomb adds 3 bombs");
+        r.active = OD_AB_ENERGY_ABSORPTION; r.live.abLeft = 0; r.live.abCooldown = 0; od_activate_ability(&r);
+        od_event_damage(&r); od_event_damage(&r);
+        CHECK(r.live.abCharge == 2, "energy absorption stores hits");
+        a = r.live.score; od_event_kills(&r, 1); b = r.live.score - a;
+        CHECK(r.live.abCharge == 0 && b > 0, "stored hits are spent on the next kill");
+        r.active = OD_AB_CHRONO_REWIND; r.live.abLeft = 0; r.live.abCooldown = 0; r.live.shieldPct = 20;
+        r.live.shieldHist[3] = 90; r.live.healReq = 0; od_activate_ability(&r);
+        CHECK(r.live.healReq > 150, "chrono rewind heals back toward the best recent shield %d", r.live.healReq);
+        r.active = OD_AB_NOVA_BURST; r.live.abLeft = 0; r.live.abCooldown = 0; a = r.live.score; od_activate_ability(&r);
+        for (b = 0; b < 4 * OD_TICKS_PER_SEC + 2; b++) od_event_tick(&r);
+        CHECK(r.live.score > a, "nova burst pays when the charge ends");
+    }
 }
 
 static void test_abilities(void) {

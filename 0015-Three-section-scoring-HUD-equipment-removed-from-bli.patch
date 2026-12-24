@@ -1,0 +1,471 @@
+From be2370fe1f3a0a17e8fd4871050236273b282cca Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 24 Dec 2026 01:55:58 -0500
+Subject: [PATCH] Three-section scoring HUD, equipment removed from blind
+ screen, auto font sizing, shop validation and fuzz test
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_011PXLexVQRprumUC2YFEcpP
+---
+ src/overdrive/od.h      |   2 +
+ src/overdrive/od_game.c |   3 +
+ src/overdrive/od_run.c  |  48 ++++++++++++
+ src/overdrive/od_ui.c   | 162 ++++++++++++++++++++++++++++------------
+ src/overdrive/od_util.c |  23 ++++++
+ tests/od_test.c         |  50 +++++++++++++
+ 6 files changed, 242 insertions(+), 46 deletions(-)
+
+diff --git a/src/overdrive/od.h b/src/overdrive/od.h
+index 59ddc94..242700a 100644
+--- a/src/overdrive/od.h
++++ b/src/overdrive/od.h
+@@ -388,6 +388,7 @@ int od_fmt_int(char* out, int outSize, int value);
+ /* Appends src to dst (dst has `size` bytes total). */
+ void od_cat(char* dst, int size, const char* src);
+ void od_cat_int(char* dst, int size, int value);
++int od_fit_font(const char* s, int boxW, int maxLines, int maxPx, int minPx);
+ void od_cat_fixed2(char* dst, int size, int valueX100); /* 650 -> "6.50" */
+ int od_strlen(const char* s);
+ 
+@@ -430,6 +431,7 @@ void od_shop_leave(OdRun* r);                        /* SHOP -> BLIND_SELECT (ad
+ /* Shop. */
+ int od_shop_buy(OdRun* r, int index); /* returns 1 on success */
+ int od_shop_reroll(OdRun* r);
++int od_run_validate(OdRun* r); /* repairs impossible values (negative credits, bad ids); returns how many it fixed */
+ int od_sell_passive(OdRun* r, int slot); /* a ready Phantom Squadron duplicates a card instead of selling */
+ int od_phantom_ready(const OdRun* r, int slot);
+ int od_shop_item_price(const OdRun* r, const OdShopItem* it);
+diff --git a/src/overdrive/od_game.c b/src/overdrive/od_game.c
+index 17b3a3a..570f5f9 100644
+--- a/src/overdrive/od_game.c
++++ b/src/overdrive/od_game.c
+@@ -334,6 +334,9 @@ RECOMP_HOOK("Game_Update") void od_on_game_update_pre(void) {
+         sMailTail = sMailHead; /* the rest of the queue is duplicates */
+         if (!sUiDirty && wanted_screen() == sShownScreen && act != OD_ACT_NONE) {
+             apply_action(act, arg);
++            if (od_run_validate(&gOdRun) != 0) {
++                recomp_printf("[Overdrive] repaired an invalid inventory state after action %d\\n", act);
++            }
+             sActionLock = 8;
+         }
+     }
+diff --git a/src/overdrive/od_run.c b/src/overdrive/od_run.c
+index 53a9445..58c6728 100644
+--- a/src/overdrive/od_run.c
++++ b/src/overdrive/od_run.c
+@@ -1518,3 +1518,51 @@ int od_debug_remove(OdRun* r, int kind, int index) {
+     }
+     return 1;
+ }
++
++/* Safety net for the shop and inventory: every id in range, no negative money. The normal operations never produce
++ * an invalid state (the fuzz test checks that), so this only ever fixes something that came from outside. */
++int od_run_validate(OdRun* r) {
++    int fixed = 0;
++    int i;
++    if (r->credits < 0) {
++        r->credits = 0;
++        fixed++;
++    }
++    if (r->freeRerolls < 0) {
++        r->freeRerolls = 0;
++        fixed++;
++    }
++    if (r->active < 0 || r->active >= OD_AB_COUNT) {
++        r->active = 0;
++        fixed++;
++    }
++    for (i = 0; i < OD_MOD_SLOTS; i++) {
++        if (r->mod[i] < 0 || r->mod[i] >= OD_MOD_COUNT) {
++            r->mod[i] = 0;
++            fixed++;
++        }
++    }
++    for (i = 0; i < OD_PASSIVE_SLOTS; i++) {
++        if (r->passive[i] < 0 || r->passive[i] >= OD_PS_COUNT) {
++            r->passive[i] = 0;
++            fixed++;
++        }
++    }
++    for (i = 0; i < OD_EQUIP_SLOTS; i++) {
++        if (r->equip[i].id < 0 || r->equip[i].id >= OD_EQ_COUNT) {
++            r->equip[i].id = 0;
++            r->equip[i].level = 0;
++            fixed++;
++        }
++    }
++    for (i = 0; i < OD_SHOP_SIZE; i++) {
++        OdShopItem* it = &r->shop[i];
++        int lim = it->isActive ? OD_AB_COUNT : (it->isMod ? OD_MOD_COUNT : (it->isPassive ? OD_PS_COUNT : OD_EQ_COUNT));
++        if (it->id < 0 || it->id >= lim || it->price < 0) {
++            it->sold = 1;
++            it->price = it->price < 0 ? 0 : it->price;
++            fixed++;
++        }
++    }
++    return fixed;
++}
+diff --git a/src/overdrive/od_ui.c b/src/overdrive/od_ui.c
+index 814a7b5..b2c69a4 100644
+--- a/src/overdrive/od_ui.c
++++ b/src/overdrive/od_ui.c
+@@ -36,8 +36,9 @@ static RecompuiResource sHudBlind, sHudScore, sHudMath, sHudCombo, sHudCredits;
+ #define HUD_SIG 20
+ static int sHudSig[HUD_SIG];
+ static RecompuiResource sHudAbility;
+-static RecompuiResource sHudTrack, sHudFill, sHudHistPanel, sHudHist[OD_HIST], sHudToast, sHudToastTxt, sHudFrame;
+-static RecompuiResource sHudSmash;
++static RecompuiResource sHudTrack, sHudFill, sHudHist[OD_HIST], sHudToast, sHudToastTxt, sHudFrame;
++static RecompuiResource sHudSmash, sHudRemain, sHudBrk[3];
++static int sLastKind, sLastN, sLastValid;
+ static int sHudFrameCtr;
+ static int sPrevCombo, sPulse, sShake, sSmashLeft, sSmashChips, sSmashMult, sSmashPts, sPrevEvSig;
+ static int sToastLeft; /* ticks the toast stays up */
+@@ -366,8 +367,7 @@ static void build_blind(RecompuiContext c, RecompuiResource body) {
+     for (i = 0; i < OD_BLINDS_PER_ANTE; i++) {
+         blind_card(c, row, i);
+     }
+-    loadout(c, body);
+-    make_info_box(c, body, 1192, 76);
++    text(c, body, "Equipment, Flight Cards, Upgrades and your Active Ability are managed in the shop.", 14, &COL_DIM);
+ }
+ 
+ static void build_cashout(RecompuiContext c, RecompuiResource body) {
+@@ -494,8 +494,8 @@ static void shop_card(RecompuiContext c, RecompuiResource parent, int i) {
+     od_cat(b, BUF, "  -  ");
+     od_cat(b, BUF, kind);
+     text(c, card, b, 11, rarity_color(rarity));
+-    text(c, card, name, 17, &COL_TEXT);
+-    text(c, card, desc, 12, &COL_DIM);
++    text(c, card, name, (float) od_fit_font(name, SHOP_CARD_W - 24, 2, 17, 12), &COL_TEXT);
++    text(c, card, desc, (float) od_fit_font(desc, SHOP_CARD_W - 24, 6, 12, 9), &COL_DIM);
+     if (it->isActive) {
+         if (it->replaces) {
+             b[0] = 0;
+@@ -542,6 +542,8 @@ static void shop_card(RecompuiContext c, RecompuiResource parent, int i) {
+ }
+ 
+ /* One loadout row on the right of the shop: name left, SELL (or ACTIVATE) right. */
++#define SIDE_TEXT_W 250 /* room left of the SELL button in a loadout row */
++
+ static void side_row(RecompuiContext c, RecompuiResource parent, const char* label, const char* sub,
+                      const RecompuiColor* col, int infoKind, int infoId, int act, int arg, const char* btn) {
+     char b[BUF];
+@@ -556,7 +558,7 @@ static void side_row(RecompuiContext c, RecompuiResource parent, const char* lab
+         od_cat(b, BUF, "  ");
+         od_cat(b, BUF, sub);
+     }
+-    text(c, row, b, 13, infoId ? &COL_TEXT : &COL_DIM);
++    text(c, row, b, (float) od_fit_font(b, SIDE_TEXT_W, 1, 13, 9), infoId ? &COL_TEXT : &COL_DIM);
+     spacer(c, row);
+     if (btn != 0 && infoId) {
+         sBuildLate = 1;
+@@ -859,7 +861,9 @@ static void update_info(int navIndex) {
+     }
+     recompui_set_text(sInfoName, name);
+     recompui_set_color(sInfoName, &COL_TEXT);
++    recompui_set_font_size(sInfoName, PX((float) od_fit_font(name, 1100, 1, 16, 11)), UNIT_DP);
+     recompui_set_text(sInfoDesc, desc);
++    recompui_set_font_size(sInfoDesc, PX((float) od_fit_font(desc, 1100, 3, 12, 9)), UNIT_DP);
+ }
+ 
+ static void build_nav(int keepSel) {
+@@ -1010,6 +1014,7 @@ void od_ui_hud_show(int show) {
+         sShake = 0;
+         sSmashLeft = 0;
+         sPrevEvSig = 0;
++        sLastValid = 0;
+         recompui_show_context(sHudCtx);
+     } else {
+         recompui_hide_context(sHudCtx);
+@@ -1107,6 +1112,9 @@ void od_ui_hud_update(void) {
+             sSmashChips = r->live.histChips[0];
+             sSmashMult = r->live.histMult[0];
+             sSmashPts = r->live.histPts[0];
++            sLastKind = r->live.histKind[0];
++            sLastN = r->live.histN[0];
++            sLastValid = 1;
+             if (r->target[r->current] > 0 && sSmashPts * 25 >= r->target[r->current]) {
+                 sShake = sShake > 8 ? sShake : 8; /* a big hit */
+             }
+@@ -1167,6 +1175,16 @@ void od_ui_hud_update(void) {
+     od_cat_int(t, BUF, r->target[r->current]);
+     recompui_set_text(sHudScore, t);
+     recompui_set_color(sHudScore, r->live.targetReached ? &COL_GREEN : &COL_CYAN);
++    t[0] = 0;
++    if (r->live.score >= r->target[r->current]) {
++        od_cat(t, BUF, "TARGET REACHED");
++    } else {
++        od_cat(t, BUF, "REMAINING ");
++        num(b, r->target[r->current] - r->live.score);
++        od_cat(t, BUF, b);
++    }
++    recompui_set_text(sHudRemain, t);
++    recompui_set_color(sHudRemain, r->live.score >= r->target[r->current] ? &COL_GREEN : &COL_DIM);
+ 
+     t[0] = 0;
+     od_cat_int(t, BUF, od_hud_chips(r));
+@@ -1189,23 +1207,64 @@ void od_ui_hud_update(void) {
+     recompui_set_text(sHudCombo, t);
+     recompui_set_margin_left(sHudCombo, PX((float) (sShake > 0 ? ((sShake & 1) ? sShake : -sShake) : 0)), UNIT_DP);
+ 
+-    /* smash line: chips x mult come together, then the result lands */
+-    t[0] = 0;
+-    if (sSmashLeft > 14) {
++    /* B: last action breakdown. chips x mult come together (large), then the result lands and stays until the next action */
++    if (sLastValid) {
++        int base = (sSmashChips < 20000 && sSmashMult < 100000) ? sSmashChips * sSmashMult / 100 : -1;
++        int bonus = (base >= 0 && sLastN == 1) ? sSmashPts - base : 0;
++        t[0] = 0;
++        od_cat(t, BUF, hist_label(sLastKind));
++        if (sLastN > 1) {
++            od_cat(t, BUF, "  x");
++            od_cat_int(t, BUF, sLastN);
++        }
++        recompui_set_text(sHudBrk[0], t);
++        recompui_set_color(sHudBrk[0], hist_color(sLastKind));
++        t[0] = 0;
+         od_cat_int(t, BUF, sSmashChips);
+-        od_cat(t, BUF, "  x  ");
++        od_cat(t, BUF, " chips  x  ");
+         od_cat_fixed2(t, BUF, sSmashMult);
+-        recompui_set_font_size(sHudSmash, PX(20.0f + (float) (sSmashLeft - 14) * 0.5f), UNIT_DP);
+-        recompui_set_color(sHudSmash, &COL_TEXT);
+-    } else if (sSmashLeft > 0) {
+-        od_cat(t, BUF, "= +");
+-        num(b, sSmashPts);
+-        od_cat(t, BUF, b);
+-        recompui_set_font_size(sHudSmash, PX(22.0f), UNIT_DP);
+-        recompui_set_color(sHudSmash, &COL_GOLD);
++        od_cat(t, BUF, " mult");
++        recompui_set_text(sHudBrk[1], t);
++        t[0] = 0;
++        if (base >= 0 && sLastN == 1) {
++            od_cat(t, BUF, "= ");
++            num(b, base);
++            od_cat(t, BUF, b);
++            od_cat(t, BUF, " base");
++            if (bonus > 0) {
++                od_cat(t, BUF, "   + ");
++                num(b, bonus);
++                od_cat(t, BUF, b);
++                od_cat(t, BUF, " bonus");
++            }
++        } else if (sLastN > 1) {
++            od_cat(t, BUF, "merged hits, last ");
++            od_cat_int(t, BUF, sSmashChips);
++            od_cat(t, BUF, " chips");
++        }
++        recompui_set_text(sHudBrk[2], t);
++        t[0] = 0;
++        if (sSmashLeft > 14) {
++            od_cat_int(t, BUF, sSmashChips);
++            od_cat(t, BUF, "  x  ");
++            od_cat_fixed2(t, BUF, sSmashMult);
++            recompui_set_font_size(sHudSmash, PX(20.0f + (float) (sSmashLeft - 14) * 0.5f), UNIT_DP);
++            recompui_set_color(sHudSmash, &COL_TEXT);
++        } else {
++            od_cat(t, BUF, "+");
++            num(b, sSmashPts);
++            od_cat(t, BUF, b);
++            od_cat(t, BUF, " POINTS");
++            recompui_set_font_size(sHudSmash, PX(22.0f), UNIT_DP);
++            recompui_set_color(sHudSmash, &COL_GOLD);
++        }
++        recompui_set_text(sHudSmash, t);
++    } else {
++        recompui_set_text(sHudBrk[0], "no action yet");
++        recompui_set_text(sHudBrk[1], "");
++        recompui_set_text(sHudBrk[2], "");
++        recompui_set_text(sHudSmash, "");
+     }
+-    recompui_set_text(sHudSmash, t);
+-    recompui_set_opacity(sHudSmash, sSmashLeft > 0 ? (sSmashLeft < 6 ? (float) sSmashLeft / 6.0f : 1.0f) : 0.0f);
+ 
+     t[0] = 0;
+     od_cat(t, BUF, "CREDITS ");
+@@ -1251,10 +1310,6 @@ void od_ui_hud_update(void) {
+                 od_cat(t, BUF, " x");
+                 od_cat_int(t, BUF, r->live.histN[i]);
+             }
+-            od_cat(t, BUF, "   ");
+-            od_cat_int(t, BUF, r->live.histChips[i]);
+-            od_cat(t, BUF, " x ");
+-            od_cat_fixed2(t, BUF, r->live.histMult[i]);
+             od_cat(t, BUF, "   +");
+             num(b, r->live.histPts[i]);
+             od_cat(t, BUF, b);
+@@ -1281,7 +1336,7 @@ void od_ui_hud_update(void) {
+ 
+ void od_ui_init(void) {
+     RecompuiResource root;
+-    RecompuiResource panel;
++    RecompuiResource panel, panelA, panelB, col;
+     int i;
+ 
+     /* Menu context: opaque, full screen. */
+@@ -1307,34 +1362,49 @@ void od_ui_init(void) {
+     recompui_set_width(root, 100.0f, UNIT_PERCENT);
+     recompui_set_height(root, 100.0f, UNIT_PERCENT);
+     recompui_set_background_color(root, &COL_CLEAR);
+-    panel = box(sHudCtx, root, 0, &COL_HUD, 8, 10, 2);
+-    recompui_set_position(panel, POSITION_ABSOLUTE);
+-    recompui_set_left(panel, PX(24), UNIT_DP);
+-    recompui_set_bottom(panel, PX(24), UNIT_DP);
+-    outline(panel, &COL_LINE, 1);
+-    sHudCombo = text(sHudCtx, panel, "", 26, &COL_TEXT);
+-    sHudSmash = text(sHudCtx, panel, "", 20, &COL_TEXT);
+-    recompui_set_opacity(sHudSmash, 0.0f);
+-    sHudBlind = text(sHudCtx, panel, "", 12, &COL_DIM);
+-    sHudScore = text(sHudCtx, panel, "", 20, &COL_CYAN);
+-    sHudMath = text(sHudCtx, panel, "", 24, &COL_RED);
+-    sHudCredits = text(sHudCtx, panel, "", 14, &COL_GOLD);
+-    sHudAbility = text(sHudCtx, panel, "", 13, &COL_DIM);
+-    sHudTrack = box(sHudCtx, panel, 0, &COL_LINE, 3, 0, 0);
++    /* three independent sections stacked in one column, bottom-left, so nothing can overlap:
++     * A live combo list, B last action breakdown, C run status and the main score */
++    col = box(sHudCtx, root, 0, &COL_CLEAR, 0, 0, 8);
++    recompui_set_position(col, POSITION_ABSOLUTE);
++    recompui_set_left(col, PX(24), UNIT_DP);
++    recompui_set_bottom(col, PX(24), UNIT_DP);
++
++    panelA = box(sHudCtx, col, 0, &COL_HUD, 8, 8, 1);
++    size(panelA, 310, -1);
++    outline(panelA, &COL_LINE, 1);
++    text(sHudCtx, panelA, "LIVE COMBO", 11, &COL_DIM);
++    sHudCombo = text(sHudCtx, panelA, "", 26, &COL_TEXT);
++    sHudTrack = box(sHudCtx, panelA, 0, &COL_LINE, 3, 0, 0);
+     size(sHudTrack, 220, 8);
+     sHudFill = box(sHudCtx, sHudTrack, 0, &COL_GREEN, 3, 0, 0);
+     recompui_set_width(sHudFill, 0.0f, UNIT_PERCENT);
+     recompui_set_height(sHudFill, 100.0f, UNIT_PERCENT);
+-
+-    sHudHistPanel = box(sHudCtx, root, 0, &COL_CLEAR, 0, 6, 3);
+-    recompui_set_position(sHudHistPanel, POSITION_ABSOLUTE);
+-    recompui_set_right(sHudHistPanel, PX(24), UNIT_DP);
+-    recompui_set_top(sHudHistPanel, PX(200), UNIT_DP);
+     for (i = 0; i < OD_HIST; i++) {
+-        sHudHist[i] = text(sHudCtx, sHudHistPanel, "", 16, &COL_CYAN);
++        sHudHist[i] = text(sHudCtx, panelA, "", 14, &COL_CYAN);
++        recompui_set_height(sHudHist[i], PX(18), UNIT_DP);
+         recompui_set_opacity(sHudHist[i], 0.0f);
+     }
+ 
++    panelB = box(sHudCtx, col, 0, &COL_HUD, 8, 8, 1);
++    size(panelB, 310, -1);
++    outline(panelB, &COL_LINE, 1);
++    text(sHudCtx, panelB, "LAST ACTION", 11, &COL_DIM);
++    for (i = 0; i < 3; i++) {
++        sHudBrk[i] = text(sHudCtx, panelB, "", 14, &COL_TEXT);
++        recompui_set_height(sHudBrk[i], PX(18), UNIT_DP);
++    }
++    sHudSmash = text(sHudCtx, panelB, "", 22, &COL_GOLD);
++
++    panel = box(sHudCtx, col, 0, &COL_HUD, 8, 8, 2);
++    size(panel, 310, -1);
++    outline(panel, &COL_LINE, 1);
++    sHudBlind = text(sHudCtx, panel, "", 12, &COL_DIM);
++    sHudScore = text(sHudCtx, panel, "", 20, &COL_CYAN);
++    sHudRemain = text(sHudCtx, panel, "", 13, &COL_DIM);
++    sHudMath = text(sHudCtx, panel, "", 24, &COL_RED);
++    sHudCredits = text(sHudCtx, panel, "", 14, &COL_GOLD);
++    sHudAbility = text(sHudCtx, panel, "", 13, &COL_DIM);
++
+     sHudToast = box(sHudCtx, root, 0, &COL_HUD, 8, 10, 0);
+     recompui_set_position(sHudToast, POSITION_ABSOLUTE);
+     recompui_set_top(sHudToast, PX(70), UNIT_DP);
+diff --git a/src/overdrive/od_util.c b/src/overdrive/od_util.c
+index 4f85a61..861dbc2 100644
+--- a/src/overdrive/od_util.c
++++ b/src/overdrive/od_util.c
+@@ -86,3 +86,26 @@ void od_cat_fixed2(char* dst, int size, int valueX100) {
+     tmp[3] = '\0';
+     od_cat(dst, size, tmp);
+ }
++
++/* Largest font size (design px) between minPx and maxPx at which `s` fits in boxW design px over at most maxLines
++ * lines. Bold text averages about 0.56 of its size per character; wrapping is preferred, so a size is accepted as soon as
++ * the wrapped line count fits. Returns minPx when nothing fits (the box clips instead of overflowing). */
++int od_fit_font(const char* s, int boxW, int maxLines, int maxPx, int minPx) {
++    int len = od_strlen(s);
++    int px;
++    if (boxW <= 0 || maxLines <= 0 || len == 0) {
++        return maxPx;
++    }
++    for (px = maxPx; px > minPx; px--) {
++        int perLine = boxW * 100 / (px * 56);
++        int lines;
++        if (perLine < 1) {
++            continue;
++        }
++        lines = (len + perLine - 1) / perLine;
++        if (lines <= maxLines) {
++            return px;
++        }
++    }
++    return minPx;
++}
+diff --git a/tests/od_test.c b/tests/od_test.c
+index 17063d3..d994f9f 100644
+--- a/tests/od_test.c
++++ b/tests/od_test.c
+@@ -305,6 +305,56 @@ static void test_debug_mode(void) {
+     CHECK(m.runsPlayed == 0 && m.bestScore == 0, "meta untouched %d", m.runsPlayed);
+ }
+ 
++static void test_shop_fuzz(void) {
++    unsigned int rng = 12345u;
++    int k, i;
++    for (k = 0; k < 60; k++) {
++        OdRun r; OdMeta m; int level;
++        od_meta_init(&m);
++        od_run_start(&r, &m, 5000 + k);
++        r.phase = OD_PHASE_BLIND_SELECT;
++        od_select_blind(&r, &level);
++        r.live.score = r.target[r.current] + 100;
++        od_stage_end(&r, &m, 1);
++        od_cashout_continue(&r);
++        for (i = 0; i < 4000; i++) {
++            int before = r.credits;
++            rng = rng * 1664525u + 1013904223u;
++            if (r.phase != OD_PHASE_SHOP) break;
++            switch ((rng >> 16) % 8) {
++                case 0: case 1: case 2: {
++                    int idx = (int) ((rng >> 8) % OD_SHOP_SIZE);
++                    int price = od_shop_item_price(&r, &r.shop[idx]);
++                    int wasSold = r.shop[idx].sold;
++                    int ok = od_shop_buy(&r, idx);
++                    if (ok) { CHECK(!wasSold, "bought a sold item"); CHECK(r.credits == before - price, "credits %d vs %d-%d", r.credits, before, price); }
++                    else CHECK(r.credits == before, "failed buy changed credits");
++                    /* the same press twice in a row must not buy twice */
++                    if (ok) CHECK(!od_shop_buy(&r, idx), "double buy");
++                    break; }
++                case 3: od_shop_reroll(&r); break;
++                case 4: od_sell_passive(&r, (int) ((rng >> 8) % OD_PASSIVE_SLOTS)); break;
++                case 5: od_sell_mod(&r, (int) ((rng >> 8) % OD_MOD_SLOTS)); break;
++                case 6: od_sell_active(&r); break;
++                case 7: r.credits += 20; break;
++            }
++            CHECK(od_run_validate(&r) == 0, "invalid state after op at step %d", i);
++        }
++    }
++}
++
++static void test_fit_font(void) {
++    int i;
++    CHECK(od_fit_font("Short", 200, 1, 17, 12) == 17, "short text keeps its size");
++    CHECK(od_fit_font("A very long upgrade name that cannot possibly fit on one line", 200, 1, 17, 12) == 12, "long text shrinks to the minimum");
++    CHECK(od_fit_font("A long description that wraps over two lines but fits", 220, 3, 12, 9) >= 9, "wrapping preferred");
++    for (i = 1; i < OD_PS_COUNT; i++) {
++        const OdPassiveDef* d = od_passive_def(i);
++        int px = od_fit_font(d->desc, 220, 6, 12, 9);
++        CHECK(px >= 9 && px <= 12, "font in range");
++    }
++}
++
+ static void test_abilities(void) {
+     OdRun r; OdMeta m; int level, i, a, kinds[4] = { 0, 0, 0, 0 }, pts;
+     od_meta_init(&m);
+-- 
+2.43.0
+

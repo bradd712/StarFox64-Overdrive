@@ -334,6 +334,9 @@ RECOMP_HOOK("Game_Update") void od_on_game_update_pre(void) {
         sMailTail = sMailHead; /* the rest of the queue is duplicates */
         if (!sUiDirty && wanted_screen() == sShownScreen && act != OD_ACT_NONE) {
             apply_action(act, arg);
+            if (od_run_validate(&gOdRun) != 0) {
+                recomp_printf("[Overdrive] repaired an invalid inventory state after action %d\\n", act);
+            }
             sActionLock = 8;
         }
     }

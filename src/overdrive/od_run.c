@@ -283,6 +283,70 @@ static int popcount3(int v) {
 }
 
 /* Current multiplier (x100). `extra` is an additive bonus specific to the scoring event. */
+
+/* ---- Active Ability effects (table driven) ----
+ * Every ability is a row: what it adds to each kill, how it defends, what it pays when it ends or every second, and
+ * what it hands to the game glue on activation. The game-world half (bombs, shield) goes through bombReq/healReq. */
+typedef struct {
+    int id;
+    int chips;      /* +chips on every kill while active */
+    int bonusPct;   /* +% points on every kill while active */
+    int multAdd;    /* +Mult (x100) while active */
+    int absorb;     /* 1: every hit is ignored while active, 2: intercepts abCount hits, 3: absorbs hits into abCharge */
+    int absorbCount;
+    int burst;      /* pays this many kills' worth when it ends */
+    int pulse;      /* pays this many kills' worth every second while active */
+    int bombs;      /* smart bombs added on activation */
+    int freezeCombo;
+    int dmgPct;     /* damage taken while active, in percent (0 = no change) */
+    int creditEvery;/* every Nth kill pays a credit */
+    int markEvery;  /* re-arm the x3 mark every N seconds */
+    int deadEye;    /* pays +50% of everything scored while active when it ends */
+} OdAbFx;
+
+static const OdAbFx sAbFx[] = {
+    { OD_AB_TRUE_LASER, 60, 50, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
+    { OD_AB_CLUSTER_BOMB, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0 },
+    { OD_AB_TESLA_CANNON, 0, 50, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
+    { OD_AB_ORBITAL_STRIKE, 0, 0, 0, 0, 0, 6, 0, 0, 0, 0, 0, 0, 0 },
+    { OD_AB_RAILGUN, 0, 0, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0 },
+    { OD_AB_SWARM_MISSILES, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0 },
+    { OD_AB_DEAD_EYE, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1 },
+    { OD_AB_TIME_BREAK, 0, 0, 0, 0, 0, 0, 0, 0, 1, 50, 0, 0, 0 },
+    { OD_AB_GHOST_PROTOCOL, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
+    { OD_AB_GRAVITY_WELL, 30, 30, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
+    { OD_AB_FALCO, 15, 25, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
+    { OD_AB_SLIPPY, 0, 0, 50, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
+    { OD_AB_PEPPY, 0, 0, 0, 2, 3, 0, 0, 0, 0, 0, 0, 0, 0 },
+    { OD_AB_LAST_CALL, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0, 0, 0, 0 },
+    { OD_AB_WING_FORMATION, 0, 50, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
+    { OD_AB_TARGET_DESIGNATION, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0 },
+    { OD_AB_WINGMAN_BARRAGE, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0 },
+    { OD_AB_PHANTOM_SQUADRON, 0, 100, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
+    { OD_AB_ENERGY_ABSORPTION, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
+    { OD_AB_NOVA_BURST, 0, 0, 0, 0, 0, 14, 0, 0, 0, 0, 0, 0, 0 },
+    { OD_AB_WARP_STEP, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
+    { OD_AB_HIJACK_PROTOCOL, 0, 100, 0, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0 },
+};
+
+static const OdAbFx* ab_fx(const OdRun* r) {
+    unsigned int i;
+    if (r->active < OD_AB_TRUE_LASER) {
+        return 0;
+    }
+    for (i = 0; i < sizeof(sAbFx) / sizeof(sAbFx[0]); i++) {
+        if (sAbFx[i].id == r->active) {
+            return &sAbFx[i];
+        }
+    }
+    return 0;
+}
+
+/* the effect of the equipped ability, only while it is running */
+static const OdAbFx* ab_live(const OdRun* r) {
+    return r->live.abLeft > 0 ? ab_fx(r) : 0;
+}
+
 static int calc_mult(const OdRun* r, int extra) {
     const OdLive* L = &r->live;
     int need = od_has_passive(r, OD_PS_FOUR_WING) ? 4 : 5;
@@ -315,6 +379,12 @@ static int calc_mult(const OdRun* r, int extra) {
 
     if (L->abPerfect > 0 && L->abLeft > 0 && r->active == OD_AB_PERFECT_RUN) {
         add += clamp_i((L->abPerfect / OD_TICKS_PER_SEC) * 50, 0, 600);
+    }
+    {
+        const OdAbFx* afx = ab_live(r);
+        if (afx != 0) {
+            add += afx->multAdd;
+        }
     }
     m = 100 + L->combo * 25 + L->flatMultX100 + add + extra;
     m = clamp_i(m, 100, OD_MAX_MULT_X100);
@@ -545,6 +615,9 @@ void od_event_kills(OdRun* r, int n) {
         if (r->active == OD_AB_OVERKILL && r->live.abLeft > 0) {
             chips += 20;
         }
+        if (ab_live(r) != 0) {
+            chips += ab_live(r)->chips;
+        }
         if (arc > 0) {
             r->live.killsSinceArc++;
             if (r->live.killsSinceArc >= 5) {
@@ -575,6 +648,17 @@ void od_event_kills(OdRun* r, int n) {
                     r->live.abLeft = 0;
                 }
             }
+            if (rp == 0 && r->active == OD_AB_TARGET_DESIGNATION && r->live.abMark && r->live.abLeft > 0) {
+                r->live.abMark = 0;
+                pts = clamp_i(pts, 0, OD_MAX_SCORE / 3) * 3;
+            }
+            if (ab_live(r) != 0 && ab_live(r)->bonusPct > 0) {
+                pts += clamp_i(pts, 0, OD_MAX_SCORE / 4) * ab_live(r)->bonusPct / 100;
+            }
+            if (rp == 0 && r->active == OD_AB_ENERGY_ABSORPTION && r->live.abCharge > 0) {
+                pts = clamp_i(pts, 0, OD_MAX_SCORE / 6) * (1 + r->live.abCharge);
+                r->live.abCharge = 0;
+            }
             if (od_has_mod(r, OD_MOD_DOUBLE_OR_NOTHING)) {
                 int roll = od_rand_range(r, 100);
                 if (roll < 25) {
@@ -584,6 +668,13 @@ void od_event_kills(OdRun* r, int n) {
                 }
             }
             add_points(r, &r->live.scoreCombat, pts);
+            if (ab_live(r) != 0 && ab_live(r)->deadEye) {
+                r->live.abAccum = clamp_i(r->live.abAccum + clamp_i(pts, 0, OD_MAX_SCORE / 8), 0, OD_MAX_SCORE / 2);
+            }
+        }
+        if (ab_live(r) != 0 && ab_live(r)->creditEvery > 0 && (++r->live.killsSinceHijack % ab_live(r)->creditEvery) == 0) {
+            r->credits++;
+            r->creditsEarned++;
         }
         if (od_has_mod(r, OD_MOD_COMBO_BREAKER) && r->live.combo > 0 && r->live.combo % 10 == 0) {
             add_points(r, &r->live.scoreCombat, clamp_i(points_for(chips, calc_mult(r, extra)), 0, OD_MAX_SCORE / 4) * 3);
@@ -632,6 +723,16 @@ void od_event_kills(OdRun* r, int n) {
               r->live.score - before, r->live.evChips, r->live.evMult);
 }
 
+/* pay "n kills' worth" of the current chips x mult (ability bursts, pulses and strikes) */
+static void ab_pay(OdRun* r, int kills) {
+    int rp;
+    int before = r->live.score;
+    for (rp = 0; rp < event_reps(r); rp++) {
+        add_points(r, &r->live.scoreSkill, clamp_i(points_for(od_hud_chips(r), calc_mult(r, 0)), 0, OD_MAX_SCORE / 20) * kills);
+    }
+    hist_push(r, OD_H_ABILITY, r->live.score - before, od_hud_chips(r) * kills, calc_mult(r, 0));
+}
+
 int od_event_damage(OdRun* r) {
     int plating;
     if (r->phase != OD_PHASE_STAGE) {
@@ -639,6 +740,22 @@ int od_event_damage(OdRun* r) {
     }
     if (r->active == OD_AB_OVERDRIVE_SHIELD && r->live.abLeft > 0) {
         return 1; /* Overdrive Shield absorbs it */
+    }
+    if (ab_live(r) != 0) {
+        const OdAbFx* fx = ab_live(r);
+        if (fx->absorb == 1) {
+            return 1; /* every hit is ignored */
+        }
+        if (fx->absorb == 2 && r->live.abAbsorb > 0) {
+            if (--r->live.abAbsorb == 0) {
+                r->live.abLeft = 0;
+            }
+            return 1;
+        }
+        if (fx->absorb == 3) {
+            r->live.abCharge = clamp_i(r->live.abCharge + 1, 0, 5);
+            return 1;
+        }
     }
     if (r->active == OD_AB_PERFECT_RUN && r->live.abLeft > 0) {
         r->live.abPerfect = 0;
@@ -738,7 +855,11 @@ int od_try_revive(OdRun* r, int* shieldsOut) {
 }
 
 int od_damage_scale_pct(const OdRun* r) {
-    return od_has_mod(r, OD_MOD_REINFORCED_WINGS) ? 75 : 100;
+    int pct = od_has_mod(r, OD_MOD_REINFORCED_WINGS) ? 75 : 100;
+    if (ab_live(r) != 0 && ab_live(r)->dmgPct > 0) {
+        pct = pct * ab_live(r)->dmgPct / 100;
+    }
+    return pct;
 }
 
 int od_mercy_bonus(const OdRun* r) {
@@ -793,9 +914,33 @@ void od_event_tick(OdRun* r) {
     if (r->live.abCooldown > 0) {
         r->live.abCooldown--;
     }
+    if (r->live.stageTicks % OD_TICKS_PER_SEC == 0) {
+        r->live.shieldHist[(r->live.stageTicks / OD_TICKS_PER_SEC) & 7] = r->live.shieldPct;
+    }
     if (r->live.abLeft > 0) {
+        const OdAbFx* fx = ab_fx(r);
+        if (fx != 0 && r->live.abLeft % OD_TICKS_PER_SEC == 0) {
+            if (fx->pulse > 0) {
+                ab_pay(r, fx->pulse);
+            }
+            if (fx->markEvery > 0 && (r->live.abLeft / OD_TICKS_PER_SEC) % fx->markEvery == 0) {
+                r->live.abMark = 1;
+            }
+        }
         r->live.abPerfect++;
         r->live.abLeft--;
+        if (r->live.abLeft == 0 && fx != 0) {
+            if (fx->burst > 0) {
+                ab_pay(r, fx->burst);
+            }
+            if (fx->deadEye && r->live.abAccum > 0) {
+                int bonus = r->live.abAccum / 2;
+                add_points(r, &r->live.scoreSkill, bonus);
+                hist_push(r, OD_H_ABILITY, bonus, r->live.abAccum / 100, 150);
+            }
+            r->live.abAccum = 0;
+            r->live.abCharge = 0;
+        }
         if (r->live.abLeft == 0) {
             if (r->active == OD_AB_OVERDRIVE_SHIELD) {
                 int rp2;
@@ -811,7 +956,8 @@ void od_event_tick(OdRun* r) {
             r->live.abPerfect = 0;
         }
     }
-    if (r->live.combo > 0 && !(r->active == OD_AB_COMBO_ACCELERATOR && r->live.abLeft > 0 && (r->live.stageTicks & 1))) {
+    if (r->live.combo > 0 && !(r->active == OD_AB_COMBO_ACCELERATOR && r->live.abLeft > 0 && (r->live.stageTicks & 1)) &&
+        !(ab_live(r) != 0 && ab_live(r)->freezeCombo)) {
         r->live.comboTimer--;
         if (r->live.comboTimer <= 0) {
             r->live.combo = 0;
@@ -1397,8 +1543,35 @@ int od_activate_ability(OdRun* r) {
         case OD_AB_EMERGENCY_EXTRACTION:
             L->healReq = clamp_i(L->healReq + 100, 0, 255);
             break;
+        case OD_AB_CHRONO_REWIND: {
+            int best = 0;
+            int k;
+            for (k = 0; k < 8; k++) {
+                if (L->shieldHist[k] > best) {
+                    best = L->shieldHist[k];
+                }
+            }
+            if (best > L->shieldPct) {
+                L->healReq = clamp_i(L->healReq + (best - L->shieldPct) * 255 / 100, 0, 255);
+            }
+            break;
+        }
         default:
             break;
+    }
+    {
+        const OdAbFx* fx = ab_fx(r);
+        L->abAccum = 0;
+        L->abCharge = 0;
+        if (fx != 0) {
+            L->abAbsorb = fx->absorbCount;
+            if (fx->markEvery > 0) {
+                L->abMark = 1;
+            }
+            if (fx->bombs > 0) {
+                L->bombReq = clamp_i(L->bombReq + fx->bombs, 0, 255);
+            }
+        }
     }
     return r->active;
 }
@@ -1517,4 +1690,52 @@ int od_debug_remove(OdRun* r, int kind, int index) {
         return 0;
     }
     return 1;
+}
+
+/* Safety net for the shop and inventory: every id in range, no negative money. The normal operations never produce
+ * an invalid state (the fuzz test checks that), so this only ever fixes something that came from outside. */
+int od_run_validate(OdRun* r) {
+    int fixed = 0;
+    int i;
+    if (r->credits < 0) {
+        r->credits = 0;
+        fixed++;
+    }
+    if (r->freeRerolls < 0) {
+        r->freeRerolls = 0;
+        fixed++;
+    }
+    if (r->active < 0 || r->active >= OD_AB_COUNT) {
+        r->active = 0;
+        fixed++;
+    }
+    for (i = 0; i < OD_MOD_SLOTS; i++) {
+        if (r->mod[i] < 0 || r->mod[i] >= OD_MOD_COUNT) {
+            r->mod[i] = 0;
+            fixed++;
+        }
+    }
+    for (i = 0; i < OD_PASSIVE_SLOTS; i++) {
+        if (r->passive[i] < 0 || r->passive[i] >= OD_PS_COUNT) {
+            r->passive[i] = 0;
+            fixed++;
+        }
+    }
+    for (i = 0; i < OD_EQUIP_SLOTS; i++) {
+        if (r->equip[i].id < 0 || r->equip[i].id >= OD_EQ_COUNT) {
+            r->equip[i].id = 0;
+            r->equip[i].level = 0;
+            fixed++;
+        }
+    }
+    for (i = 0; i < OD_SHOP_SIZE; i++) {
+        OdShopItem* it = &r->shop[i];
+        int lim = it->isActive ? OD_AB_COUNT : (it->isMod ? OD_MOD_COUNT : (it->isPassive ? OD_PS_COUNT : OD_EQ_COUNT));
+        if (it->id < 0 || it->id >= lim || it->price < 0) {
+            it->sold = 1;
+            it->price = it->price < 0 ? 0 : it->price;
+            fixed++;
+        }
+    }
+    return fixed;
 }
