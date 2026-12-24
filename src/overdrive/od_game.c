@@ -55,6 +55,9 @@ static Actor* sPrevHelpActor; /* wingman rescue detection (Road to Venom) */
 /* menu input: our own edge detection + a short lockout after each screen change */
 static u16 sPrevHold;
 static int sInputLock;
+int gOdDebugTab = -1;
+int gOdDebugPage;
+static int sKonamiIdx;
 static int sPrevDUp; /* D-Pad Up edge detection for the Active Ability */
 
 /* ---- in-world effects for Active Abilities ----
@@ -142,6 +145,7 @@ static void mark_all_stages_cleared(void);
 
 static void start_run(void) {
     sRunCounter++;
+    gOdDebugTab = -1;
     mark_all_stages_cleared();
     od_run_start(&gOdRun, &gOdMeta, (unsigned int) gGameFrameCount * 2654435761u + (unsigned int) sRunCounter * 40503u);
 }
@@ -248,6 +252,22 @@ static void apply_action(int act, int arg) {
                 start_run();
             }
             break;
+        case OD_ACT_DEBUG_VIEW:
+            if (gOdRun.debug) {
+                if (arg < 0) {
+                    gOdDebugTab = -1;
+                } else {
+                    gOdDebugTab = (arg / 100) & 3;
+                    gOdDebugPage = arg % 100;
+                }
+            }
+            break;
+        case OD_ACT_DEBUG_GIVE:
+            od_debug_give(&gOdRun, arg / 1000, arg % 1000);
+            break;
+        case OD_ACT_DEBUG_REMOVE:
+            od_debug_remove(&gOdRun, arg / 1000, arg % 1000);
+            break;
         case OD_ACT_MODE_SELECT:
             sMode = OD_MODE_UNSET;
             gOdRun.phase = OD_PHASE_IDLE;
@@ -274,7 +294,7 @@ static int wanted_screen(void) {
         case OD_PHASE_CASHOUT:
             return OD_SCREEN_CASHOUT;
         case OD_PHASE_SHOP:
-            return OD_SCREEN_SHOP;
+            return (gOdRun.debug && gOdDebugTab >= 0) ? OD_SCREEN_DEBUG : OD_SCREEN_SHOP;
         case OD_PHASE_RUN_OVER:
             return OD_SCREEN_OVER;
         default:
@@ -346,6 +366,29 @@ RECOMP_HOOK("Game_Update") void od_on_game_update_pre(void) {
         u16 hold = gControllerHold[0].button;
         u16 edge = hold & ~sPrevHold; /* buttons that went down this frame */
         sPrevHold = hold;
+        /* Konami code, only while the shop (or its debug catalog) is open */
+        if ((sShownScreen == OD_SCREEN_SHOP || sShownScreen == OD_SCREEN_DEBUG) && gOdRun.phase == OD_PHASE_SHOP) {
+            static const u16 code[10] = { CONT_UP, CONT_UP, CONT_DOWN, CONT_DOWN, CONT_LEFT, CONT_RIGHT, CONT_LEFT, CONT_RIGHT, CONT_B, CONT_A };
+            u16 pressed = edge & (CONT_UP | CONT_DOWN | CONT_LEFT | CONT_RIGHT | CONT_A | CONT_B);
+            if (pressed != 0) {
+                if (pressed == code[sKonamiIdx]) {
+                    sKonamiIdx++;
+                } else {
+                    sKonamiIdx = (pressed == code[0]) ? 1 : 0;
+                }
+                if (sKonamiIdx >= 10) {
+                    sKonamiIdx = 0;
+                    od_debug_set(&gOdRun, !gOdRun.debug);
+                    gOdDebugTab = -1;
+                    recomp_printf("[Overdrive] developer mode %d\n", gOdRun.debug);
+                    edge &= ~CONT_A; /* the final A must not press the highlighted button */
+                    sInputLock = 12;
+                    sUiDirty = 1;
+                }
+            }
+        } else {
+            sKonamiIdx = 0;
+        }
         if (sShownScreen != OD_SCREEN_NONE) {
             od_ui_poll_hover();
             if (sInputLock > 0) {

@@ -13,7 +13,8 @@ typedef enum {
     OD_SCREEN_BLIND,
     OD_SCREEN_CASHOUT,
     OD_SCREEN_SHOP,
-    OD_SCREEN_OVER
+    OD_SCREEN_OVER,
+    OD_SCREEN_DEBUG
 } OdScreen;
 
 typedef enum {
@@ -30,9 +31,13 @@ typedef enum {
     OD_ACT_SELL_ACTIVE,
     OD_ACT_LEAVE,
     OD_ACT_NEW_RUN,
-    OD_ACT_MODE_SELECT
+    OD_ACT_MODE_SELECT,
+    OD_ACT_DEBUG_VIEW,   /* arg: -1 back to the shop, else tab * 100 + page */
+    OD_ACT_DEBUG_GIVE,   /* arg: kind * 1000 + id */
+    OD_ACT_DEBUG_REMOVE  /* arg: kind * 1000 + slot */
 } OdAction;
 
+extern int gOdDebugTab, gOdDebugPage; /* developer-mode catalog view, -1 tab = closed */
 extern OdRun gOdRun;
 extern OdMeta gOdMeta;
 

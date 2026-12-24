@@ -292,6 +292,9 @@ typedef struct {
     int abPerfect;   /* Perfect Run: ticks without damage */
 
     int histCount;
+    int histChips[OD_HIST];  /* breakdown of the entry: chips x mult (x100) */
+    int histMult[OD_HIST];
+    int evChips, evMult;     /* scratch: chips and multiplier of the scoring event in progress */
     int histKind[OD_HIST];
     int histPts[OD_HIST];
     int histN[OD_HIST]; /* how many events were merged into the entry */
@@ -322,6 +325,8 @@ typedef struct {
     OdEquip equip[OD_EQUIP_SLOTS];
     int passive[OD_PASSIVE_SLOTS];
     int mod[OD_MOD_SLOTS];
+    int debug;     /* Konami developer mode: free shop, any item. Never saved, and the run is not recorded in OdMeta. */
+    int debugUsed; /* debug mode was on at some point in this run */
     int active; /* equipped Active Ability (OdAbilityId, 0 = none) */
     int bossesCleared;
 
@@ -405,6 +410,11 @@ int od_free_mod_slot(const OdRun* r);
 int od_sell_mod(OdRun* r, int slot);
 int od_sell_active(OdRun* r);
 int od_combo_timer_pct(const OdRun* r); /* 0-100, how much of the combo window is left */
+
+/* Developer mode (Konami code in the shop). kind: 0 equipment, 1 Flight Card, 2 Upgrade, 3 Active Ability. */
+void od_debug_set(OdRun* r, int on);
+int od_debug_give(OdRun* r, int kind, int id);
+int od_debug_remove(OdRun* r, int kind, int index);
 int od_activate_ability(OdRun* r);        /* returns the ability id if it fired, else 0 */
 int od_ability_ready(const OdRun* r);     /* 1 = can be fired now */
 int od_ability_seconds_left(const OdRun* r); /* shown on the HUD: effect time, or cooldown */

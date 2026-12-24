@@ -256,6 +256,55 @@ static void test_history(void) {
     for (i = 0; i < r.live.histCount; i++) CHECK(r.live.histAge[i] <= OD_HIST_FADE_TICKS, "aged out");
 }
 
+static void test_scoring_consistency(void) {
+    OdRun r; OdMeta m; int level, i, k;
+    for (k = 0; k < 20; k++) {
+        od_meta_init(&m);
+        od_run_start(&r, &m, 900 + k);
+        r.phase = OD_PHASE_BLIND_SELECT; od_select_blind(&r, &level);
+        for (i = 0; i < 3000; i++) {
+            int before = r.live.score;
+            int histBefore = r.live.histCount > 0 ? r.live.histPts[0] : 0;
+            int n = r.live.histCount > 0 ? r.live.histN[0] : 0;
+            int kindBefore = r.live.histCount > 0 ? r.live.histKind[0] : 0;
+            if (i % 7 == 0) {
+                od_event_kills(&r, 1 + (i % 3));
+                if (r.live.score > before) {
+                    int gained = r.live.score - before;
+                    int merged = r.live.histKind[0] == kindBefore && n > 0 && r.live.histN[0] == n + 1;
+                    int shown = merged ? r.live.histPts[0] - histBefore : r.live.histPts[0];
+                    CHECK(shown == gained || r.live.score >= 2000000000 - 1, "history %d vs gained %d", shown, gained);
+                }
+            }
+            od_event_tick(&r);
+            CHECK(r.live.score == r.live.scoreCombat + r.live.scoreSkill + r.live.scoreObjective, "buckets %d != %d+%d+%d",
+                  r.live.score, r.live.scoreCombat, r.live.scoreSkill, r.live.scoreObjective);
+        }
+    }
+}
+
+static void test_debug_mode(void) {
+    OdRun r; OdMeta m; int i;
+    od_meta_init(&m);
+    od_run_start(&r, &m, 77);
+    r.phase = OD_PHASE_SHOP; r.credits = 0;
+    CHECK(!od_debug_give(&r, 3, OD_AB_HYPERDRIVE), "give refused outside debug mode");
+    od_debug_set(&r, 1);
+    CHECK(od_debug_give(&r, 3, OD_AB_HYPERDRIVE) && r.active == OD_AB_HYPERDRIVE, "free active");
+    for (i = 1; i < OD_MOD_COUNT; i++) CHECK(od_debug_give(&r, 2, i), "mod %d", i);
+    for (i = 1; i < OD_PS_COUNT; i++) CHECK(od_debug_give(&r, 1, i), "passive %d", i);
+    for (i = 1; i < OD_EQ_COUNT; i++) CHECK(od_debug_give(&r, 0, i), "equip %d", i);
+    CHECK(od_debug_remove(&r, 1, 0) && r.passive[0] == 0, "remove passive");
+    CHECK(od_debug_remove(&r, 3, 0) && r.active == 0, "remove active");
+    CHECK(od_shop_item_price(&r, &r.shop[0]) == 0, "shop is free");
+    CHECK(r.credits == 0, "no credits spent");
+    od_debug_set(&r, 0);
+    CHECK(!od_debug_give(&r, 3, OD_AB_HYPERDRIVE), "off again");
+    od_debug_set(&r, 1);
+    for (i = 0; i < 50; i++) { r.phase = OD_PHASE_STAGE; od_stage_end(&r, &m, 0); if (r.phase == OD_PHASE_RUN_OVER) break; }
+    CHECK(m.runsPlayed == 0 && m.bestScore == 0, "meta untouched %d", m.runsPlayed);
+}
+
 static void test_abilities(void) {
     OdRun r; OdMeta m; int level, i, a, kinds[4] = { 0, 0, 0, 0 }, pts;
     od_meta_init(&m);

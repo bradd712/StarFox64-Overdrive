@@ -43,3 +43,9 @@ RecompModTool mod.toml build      # -> build/StarFox64Overdrive.nrm
 3. Intro skipping presses START for you, which only works on planets cleared in your save. Stage music after a skip is restored by hand for Solar, Zoness, Area 6, Sector Y and Venom.
 4. UI callbacks may run off the game thread; clicks go through a small mailbox, but this is untested.
 5. Score targets and prices are first guesses, not playtested.
+
+## Developer mode
+
+Open the shop and enter the Konami code on the D-Pad / buttons: Up Up Down Down Left Right Left Right B A. `DEBUG MODE ENABLED`
+appears, the shop is free, and a DEBUG CATALOG button lets you equip any item (press an equipped chip to remove it). Enter the
+code again to turn it off. Runs played with it are never recorded in your bests.

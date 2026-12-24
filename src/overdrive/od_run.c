@@ -433,7 +433,7 @@ static void add_points(OdRun* r, int* bucket, int pts) {
     }
 }
 
-static void hist_push(OdRun* r, int kind, int pts) {
+static void hist_push(OdRun* r, int kind, int pts, int chips, int mult) {
     OdLive* L = &r->live;
     int i;
     if (pts <= 0) {
@@ -443,6 +443,8 @@ static void hist_push(OdRun* r, int kind, int pts) {
         L->histPts[0] = clamp_i(L->histPts[0] + pts, 0, OD_MAX_SCORE);
         L->histN[0]++;
         L->histAge[0] = 0;
+        L->histChips[0] = chips;
+        L->histMult[0] = mult;
         return;
     }
     if (L->histCount < OD_HIST) {
@@ -453,11 +455,15 @@ static void hist_push(OdRun* r, int kind, int pts) {
         L->histPts[i] = L->histPts[i - 1];
         L->histN[i] = L->histN[i - 1];
         L->histAge[i] = L->histAge[i - 1];
+        L->histChips[i] = L->histChips[i - 1];
+        L->histMult[i] = L->histMult[i - 1];
     }
     L->histKind[0] = kind;
     L->histPts[0] = pts;
     L->histN[0] = 1;
     L->histAge[0] = 0;
+    L->histChips[0] = chips;
+    L->histMult[0] = mult;
 }
 
 int od_combo_timer_pct(const OdRun* r) {
@@ -557,6 +563,8 @@ void od_event_kills(OdRun* r, int n) {
         }
         for (rp = 0; rp < reps; rp++) {
             int pts = points_for(chips, calc_mult(r, extra));
+            r->live.evChips = chips;
+            r->live.evMult = calc_mult(r, extra);
             if (rp == 0 && r->active == OD_AB_BOUNTY_HUNTER && r->live.abMark) {
                 r->live.abMark = 0;
                 pts = clamp_i(pts, 0, OD_MAX_SCORE / 3) * 3;
@@ -621,7 +629,7 @@ void od_event_kills(OdRun* r, int n) {
     }
     r->live.lastPoints = r->live.score - before;
     hist_push(r, bombKill ? OD_H_BOMB : (r->live.burstKills >= 3 ? OD_H_TRIPLE : (r->live.formationKills >= 2 ? OD_H_FORMATION : OD_H_KILL)),
-              r->live.score - before);
+              r->live.score - before, r->live.evChips, r->live.evMult);
 }
 
 int od_event_damage(OdRun* r) {
@@ -796,7 +804,7 @@ void od_event_tick(OdRun* r) {
                     add_points(r, &r->live.scoreSkill,
                                clamp_i(points_for(od_hud_chips(r), calc_mult(r, 0)), 0, OD_MAX_SCORE / 5) * 5);
                 }
-                hist_push(r, OD_H_ABILITY, r->live.score - before);
+                hist_push(r, OD_H_ABILITY, r->live.score - before, od_hud_chips(r) * 5, calc_mult(r, 0));
             }
             r->live.abMark = 0;
             r->live.abRollLeft = 0;
@@ -828,7 +836,7 @@ void od_event_tick(OdRun* r) {
         for (rp = 0; rp < reps; rp++) {
             int before = r->live.score;
             add_points(r, &r->live.scoreSkill, points_for(20, calc_mult(r, 0)));
-            hist_push(r, OD_H_SKILL, r->live.score - before);
+            hist_push(r, OD_H_SKILL, r->live.score - before, 20, calc_mult(r, 0));
         }
     }
 }
@@ -929,6 +937,9 @@ int od_skip_blind(OdRun* r) {
 static void finish_run(OdRun* r, OdMeta* m, int reason) {
     r->overReason = reason;
     r->phase = OD_PHASE_RUN_OVER;
+    if (r->debugUsed) {
+        return; /* developer-mode runs are never recorded */
+    }
     m->runsPlayed++;
     if (r->ante > m->bestAnte) {
         m->bestAnte = r->ante;
@@ -1163,6 +1174,9 @@ static int pick_item(OdRun* r, int kind, int rarity, const int* avoid, int numAv
 }
 
 int od_shop_item_price(const OdRun* r, const OdShopItem* it) {
+    if (r->debug) {
+        return 0;
+    }
     if (it->isPassive) {
         return od_rarity_base_price(od_passive_def(it->id)->rarity);
     }
@@ -1312,7 +1326,9 @@ int od_shop_reroll(OdRun* r) {
     if (r->phase != OD_PHASE_SHOP) {
         return 0;
     }
-    if (r->chaosFree > 0) {
+    if (r->debug) {
+        /* free */
+    } else if (r->chaosFree > 0) {
         r->chaosFree--;
     } else if (r->freeRerolls > 0) {
         r->freeRerolls--;
@@ -1441,4 +1457,64 @@ void od_shop_leave(OdRun* r) {
         plan_ante(r);
     }
     r->phase = OD_PHASE_BLIND_SELECT;
+}
+
+/* ---- developer mode ---- */
+
+void od_debug_set(OdRun* r, int on) {
+    r->debug = on ? 1 : 0;
+    if (on) {
+        r->debugUsed = 1;
+    }
+    if (r->phase == OD_PHASE_SHOP) {
+        refresh_shop(r); /* prices follow the mode */
+    }
+}
+
+/* Equip anything without paying. A full slot group replaces its last slot, so combinations can be swapped freely. */
+int od_debug_give(OdRun* r, int kind, int id) {
+    if (!r->debug || id <= 0) {
+        return 0;
+    }
+    r->debugUsed = 1;
+    if (kind == 3) {
+        r->active = id;
+    } else if (kind == 2) {
+        int slot = od_free_mod_slot(r);
+        r->mod[slot < 0 ? OD_MOD_SLOTS - 1 : slot] = id;
+    } else if (kind == 1) {
+        int slot = od_free_passive_slot(r);
+        slot = slot < 0 ? OD_PASSIVE_SLOTS - 1 : slot;
+        r->passive[slot] = id;
+        r->passiveAge[slot] = 0;
+        retarget(r);
+    } else {
+        const OdEquipDef* d = od_equip_def(id);
+        OdEquip* e = &r->equip[d->slot];
+        if (e->id == id) {
+            e->level = e->level >= d->maxLevel ? 1 : e->level + 1; /* cycles through the levels */
+        } else {
+            e->id = id;
+            e->level = 1;
+        }
+    }
+    return 1;
+}
+
+/* Developer mode: take an item out of the loadout. kind 1 Flight Card, 2 Upgrade, 3 Active Ability (index is the slot). */
+int od_debug_remove(OdRun* r, int kind, int index) {
+    if (!r->debug) {
+        return 0;
+    }
+    if (kind == 3) {
+        r->active = 0;
+    } else if (kind == 2 && index >= 0 && index < OD_MOD_SLOTS) {
+        r->mod[index] = OD_MOD_NONE;
+    } else if (kind == 1 && index >= 0 && index < OD_PASSIVE_SLOTS) {
+        r->passive[index] = 0;
+        retarget(r);
+    } else {
+        return 0;
+    }
+    return 1;
 }

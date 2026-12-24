@@ -33,11 +33,13 @@ static int sHudVisible = 0;
 
 /* HUD labels */
 static RecompuiResource sHudBlind, sHudScore, sHudMath, sHudCombo, sHudCredits;
-#define HUD_SIG 16
+#define HUD_SIG 20
 static int sHudSig[HUD_SIG];
 static RecompuiResource sHudAbility;
 static RecompuiResource sHudTrack, sHudFill, sHudHistPanel, sHudHist[OD_HIST], sHudToast, sHudToastTxt, sHudFrame;
+static RecompuiResource sHudSmash;
 static int sHudFrameCtr;
+static int sPrevCombo, sPulse, sShake, sSmashLeft, sSmashChips, sSmashMult, sSmashPts, sPrevEvSig;
 static int sToastLeft; /* ticks the toast stays up */
 static int sPrevAbLeft, sPrevAbCd, sPrevActive;
 static char sToastText[128];
@@ -62,6 +64,7 @@ static int sNavCount;
 static int sSel;
 static int sLastScreen = -1; /* rebuilding the same screen (after a buy) keeps your highlight */
 static int sBuildLate; /* set while building the loadout so its buttons are navigated last */
+static int sChipRemove, sChipArg; /* debug catalog: loadout chips remove their item when pressed */
 static int sNextInfoKind, sNextInfoId; /* info for the next button() call */
 static volatile int sHoverReq = -1;     /* button index the mouse is over (written by the UI thread, read by the game) */
 static RecompuiResource sInfoName = RECOMPUI_NULL_RESOURCE;
@@ -179,6 +182,10 @@ static void header_row(RecompuiContext c, RecompuiResource parent, const char* t
     RecompuiResource row = box(c, parent, 1, 0, 0, 0, 0);
     recompui_set_align_items(row, ALIGN_ITEMS_CENTER);
     text(c, row, title, 36, tcol);
+    if (gOdRun.debug) {
+        RecompuiResource tag = text(c, row, "   DEBUG MODE ENABLED", 20, &COL_RED);
+        recompui_set_margin_left(tag, PX(12), UNIT_DP);
+    }
     spacer(c, row);
     num(b, gOdRun.credits);
     stat(c, row, "CREDITS", b, &COL_GOLD, 30);
@@ -192,7 +199,7 @@ static void chip_line(RecompuiContext c, RecompuiResource row, const char* label
         sBuildLate = 1;
         sNextInfoKind = infoKind;
         sNextInfoId = infoId;
-        e = button(c, row, label, 0, OD_ACT_NONE, 0, w, 30);
+        e = button(c, row, label, 0, sChipRemove ? OD_ACT_DEBUG_REMOVE : OD_ACT_NONE, sChipRemove ? sChipArg : 0, w, 30);
         sBuildLate = 0;
         outline(e, line, 1);
     } else {
@@ -228,24 +235,32 @@ static void loadout(RecompuiContext c, RecompuiResource parent) {
         od_cat(b, BUF, d->name);
         od_cat(b, BUF, "  L");
         od_cat_int(b, BUF, gOdRun.equip[i].level);
-        chip_line(c, row, b, rarity_color(d->rarity), 226, 1, gOdRun.equip[i].id);
+        {
+            int keep = sChipRemove;
+            sChipRemove = 0;
+            chip_line(c, row, b, rarity_color(d->rarity), 226, 1, gOdRun.equip[i].id);
+            sChipRemove = keep;
+        }
     }
     {
         const OdAbilityDef* ad = od_ability_def(gOdRun.active);
         b[0] = 0;
         od_cat(b, BUF, gOdRun.active ? ad->name : "No Active Ability");
+        sChipArg = 3000;
         chip_line(c, row, b, gOdRun.active ? rarity_color(ad->rarity) : &COL_LINE, 262, 4, gOdRun.active);
     }
     row = box(c, panel, 1, 0, 0, 0, 6);
     for (i = 0; i < OD_PASSIVE_SLOTS; i++) {
         int id = gOdRun.passive[i];
         const OdPassiveDef* d = od_passive_def(id);
+        sChipArg = 1000 + i;
         chip_line(c, row, id ? d->name : "Empty Flight Card slot", id ? rarity_color(d->rarity) : &COL_LINE, 226, 2, id);
     }
     row = box(c, panel, 1, 0, 0, 0, 6);
     for (i = 0; i < OD_MOD_SLOTS; i++) {
         int id = gOdRun.mod[i];
         const OdModDef* d = od_mod_def(id);
+        sChipArg = 2000 + i;
         chip_line(c, row, id ? d->name : "Empty Upgrade slot", id ? rarity_color(d->rarity) : &COL_LINE, 288, 3, id);
     }
 }
@@ -642,8 +657,14 @@ static void build_shop(RecompuiContext c, RecompuiResource body) {
         od_cat(b, BUF, "REROLL  ");
         od_cat_int(b, BUF, gOdRun.rerollCost);
     }
-    button(c, row, b, 0, OD_ACT_REROLL, 0, 366, 44);
-    button(c, row, "NEXT BLIND", 1, OD_ACT_LEAVE, 0, 366, 44);
+    if (gOdRun.debug) {
+        button(c, row, "REROLL  (FREE)", 0, OD_ACT_REROLL, 0, 240, 44);
+        button(c, row, "DEBUG CATALOG", 0, OD_ACT_DEBUG_VIEW, 0, 240, 44);
+        button(c, row, "NEXT BLIND", 1, OD_ACT_LEAVE, 0, 240, 44);
+    } else {
+        button(c, row, b, 0, OD_ACT_REROLL, 0, 366, 44);
+        button(c, row, "NEXT BLIND", 1, OD_ACT_LEAVE, 0, 366, 44);
+    }
 
     build_shop_side(c, side);
 }
@@ -690,6 +711,89 @@ static void build_over(RecompuiContext c, RecompuiResource body) {
 /* ---- controller navigation ----
  * Click events only reach the mod if the host dispatches UI callbacks, so every screen is also fully usable with the
  * pad: od_game.c feeds D-pad / A presses to od_ui_nav / od_ui_confirm. */
+
+
+/* Developer-mode catalog: every item, free. Pressing a loadout chip removes it. */
+static void build_debug(RecompuiContext c, RecompuiResource body) {
+    static const char* const tabs[4] = { "EQUIPMENT", "FLIGHT CARDS", "UPGRADES", "ACTIVES" };
+    int counts[4];
+    int tab = gOdDebugTab & 3;
+    int per = 15;
+    int pages;
+    int page;
+    int i;
+    RecompuiResource row;
+
+    counts[0] = OD_EQ_COUNT - 1;
+    counts[1] = OD_PS_COUNT - 1;
+    counts[2] = OD_MOD_COUNT - 1;
+    counts[3] = OD_AB_COUNT - 1;
+    pages = (counts[tab] + per - 1) / per;
+    page = gOdDebugPage;
+    if (page < 0) {
+        page = 0;
+    }
+    if (page >= pages) {
+        page = pages - 1;
+    }
+
+    header_row(c, body, "DEBUG CATALOG", &COL_RED);
+    recompui_set_gap(body, PX(8), UNIT_DP);
+
+    row = box(c, body, 1, 0, 0, 0, 10);
+    for (i = 0; i < 4; i++) {
+        RecompuiResource e = button(c, row, tabs[i], i == tab, OD_ACT_DEBUG_VIEW, i * 100, 232, 40);
+        (void) e;
+    }
+    {
+        int n = 0;
+        int id;
+        RecompuiResource gridRow = 0;
+        for (id = page * per + 1; id <= counts[tab] && n < per; id++, n++) {
+            const char* nm;
+            int rar;
+            char b[BUF];
+            if ((n % 5) == 0) {
+                gridRow = box(c, body, 1, 0, 0, 0, 10);
+            }
+            if (tab == 0) {
+                nm = od_equip_def(id)->name; rar = od_equip_def(id)->rarity;
+            } else if (tab == 1) {
+                nm = od_passive_def(id)->name; rar = od_passive_def(id)->rarity;
+            } else if (tab == 2) {
+                nm = od_mod_def(id)->name; rar = od_mod_def(id)->rarity;
+            } else {
+                nm = od_ability_def(id)->name; rar = od_ability_def(id)->rarity;
+            }
+            b[0] = 0;
+            od_cat(b, BUF, nm);
+            sNextInfoKind = tab + 1;
+            sNextInfoId = id;
+            {
+                RecompuiResource e = button(c, gridRow, b, 0, OD_ACT_DEBUG_GIVE, tab * 1000 + id, 228, 44);
+                outline(e, rarity_color(rar), 1);
+            }
+        }
+    }
+    row = box(c, body, 1, 0, 0, 0, 10);
+    button(c, row, "PREV PAGE", 0, OD_ACT_DEBUG_VIEW, tab * 100 + (page > 0 ? page - 1 : pages - 1), 232, 40);
+    button(c, row, "NEXT PAGE", 0, OD_ACT_DEBUG_VIEW, tab * 100 + (page + 1 < pages ? page + 1 : 0), 232, 40);
+    button(c, row, "BACK TO SHOP", 1, OD_ACT_DEBUG_VIEW, -1, 232, 40);
+    {
+        char b[BUF];
+        b[0] = 0;
+        od_cat(b, BUF, "Page ");
+        od_cat_int(b, BUF, page + 1);
+        od_cat(b, BUF, " / ");
+        od_cat_int(b, BUF, pages);
+        od_cat(b, BUF, "   Press an item to equip it (equipment: again to cycle levels). Press an equipped chip to remove it.");
+        text(c, body, b, 12, &COL_DIM);
+    }
+    sChipRemove = 1;
+    loadout(c, body);
+    sChipRemove = 0;
+    make_info_box(c, body, 1192, 64);
+}
 
 static void style_selected(int navIndex, int selected) {
     RecompuiResource id;
@@ -860,6 +964,9 @@ void od_ui_show_screen(int screen) {
         case OD_SCREEN_OVER:
             build_over(sMenuCtx, sMenuBody);
             break;
+        case OD_SCREEN_DEBUG:
+            build_debug(sMenuCtx, sMenuBody);
+            break;
     }
     spacer(sMenuCtx, sMenuBody);
     {
@@ -889,6 +996,11 @@ void od_ui_hud_show(int show) {
         sPrevAbCd = 0;
         sPrevActive = 0;
         sHudFrameCtr = 0;
+        sPrevCombo = 0;
+        sPulse = 0;
+        sShake = 0;
+        sSmashLeft = 0;
+        sPrevEvSig = 0;
         recompui_show_context(sHudCtx);
     } else {
         recompui_hide_context(sHudCtx);
@@ -902,9 +1014,23 @@ static const char* hist_label(int kind) {
         case OD_H_FORMATION: return "FORMATION";
         case OD_H_TRIPLE: return "TRIPLE KILL";
         case OD_H_BOMB: return "BOMB";
-        case OD_H_SKILL: return "SKILL";
+        case OD_H_SKILL: return "NO-HIT BONUS";
         case OD_H_ABILITY: return "ABILITY";
         default: return "";
+    }
+}
+
+/* one colour per scoring source */
+static const RecompuiColor* hist_color(int kind) {
+    static const RecompuiColor ability = { 255, 122, 224, 255 };
+    static const RecompuiColor bomb = { 255, 150, 60, 255 };
+    switch (kind) {
+        case OD_H_FORMATION: return &COL_GREEN;
+        case OD_H_TRIPLE: return &COL_GOLD;
+        case OD_H_BOMB: return &bomb;
+        case OD_H_SKILL: return &COL_GREEN;
+        case OD_H_ABILITY: return &ability;
+        default: return &COL_CYAN;
     }
 }
 
@@ -956,6 +1082,37 @@ void od_ui_hud_update(void) {
     if (r->live.combo <= 0) {
         pct = 0;
     }
+
+    /* combo counter animation: pulse on every step, shake on milestones, smash line on every scoring event */
+    if (r->live.combo > sPrevCombo) {
+        sPulse = 6;
+        if (r->live.combo % 10 == 0) {
+            sShake = r->live.combo >= 50 ? 10 : (r->live.combo >= 25 ? 7 : 4);
+        }
+    }
+    sPrevCombo = r->live.combo;
+    {
+        int ev = r->live.histCount > 0 ? r->live.histPts[0] + r->live.histN[0] * 7 + r->live.histKind[0] : 0;
+        if (ev != 0 && ev != sPrevEvSig) {
+            sSmashLeft = 26;
+            sSmashChips = r->live.histChips[0];
+            sSmashMult = r->live.histMult[0];
+            sSmashPts = r->live.histPts[0];
+            if (r->target[r->current] > 0 && sSmashPts * 25 >= r->target[r->current]) {
+                sShake = sShake > 8 ? sShake : 8; /* a big hit */
+            }
+        }
+        sPrevEvSig = ev;
+    }
+    if (sPulse > 0) {
+        sPulse--;
+    }
+    if (sShake > 0) {
+        sShake--;
+    }
+    if (sSmashLeft > 0) {
+        sSmashLeft--;
+    }
     sig[0] = r->live.score;
     sig[1] = od_hud_chips(r);
     sig[2] = od_hud_mult_x100(r);
@@ -972,6 +1129,10 @@ void od_ui_hud_update(void) {
     sig[13] = r->live.histCount > 0 ? r->live.histAge[r->live.histCount - 1] / 20 + r->live.histAge[0] / 20 : 0;
     sig[14] = sToastLeft > 0 ? 1 : 0;
     sig[15] = abOn;
+    sig[16] = sPulse;
+    sig[17] = sShake;
+    sig[18] = sSmashLeft;
+    sig[19] = r->live.histCount > 0 ? r->live.histMult[0] : 0;
     for (i = 0; i < HUD_SIG; i++) {
         if (sig[i] != sHudSig[i]) {
             changed = 1;
@@ -1005,9 +1166,37 @@ void od_ui_hud_update(void) {
     recompui_set_text(sHudMath, t);
 
     t[0] = 0;
-    od_cat(t, BUF, "COMBO ");
-    od_cat_int(t, BUF, r->live.combo);
+    if (r->live.combo > 0) {
+        int sz = 26 + (r->live.combo / 4 > 14 ? 14 : r->live.combo / 4) + sPulse * 3;
+        od_cat(t, BUF, "COMBO ");
+        od_cat_int(t, BUF, r->live.combo);
+        recompui_set_font_size(sHudCombo, PX((float) sz), UNIT_DP);
+        recompui_set_color(sHudCombo, r->live.combo >= 50 ? &COL_RED : (r->live.combo >= 25 ? &COL_GOLD : (r->live.combo >= 10 ? &COL_CYAN : &COL_TEXT)));
+    } else {
+        od_cat(t, BUF, "NO COMBO");
+        recompui_set_font_size(sHudCombo, PX(18.0f), UNIT_DP);
+        recompui_set_color(sHudCombo, &COL_DIM);
+    }
     recompui_set_text(sHudCombo, t);
+    recompui_set_margin_left(sHudCombo, PX((float) (sShake > 0 ? ((sShake & 1) ? sShake : -sShake) : 0)), UNIT_DP);
+
+    /* smash line: chips x mult come together, then the result lands */
+    t[0] = 0;
+    if (sSmashLeft > 14) {
+        od_cat_int(t, BUF, sSmashChips);
+        od_cat(t, BUF, "  x  ");
+        od_cat_fixed2(t, BUF, sSmashMult);
+        recompui_set_font_size(sHudSmash, PX(20.0f + (float) (sSmashLeft - 14) * 0.5f), UNIT_DP);
+        recompui_set_color(sHudSmash, &COL_TEXT);
+    } else if (sSmashLeft > 0) {
+        od_cat(t, BUF, "= +");
+        num(b, sSmashPts);
+        od_cat(t, BUF, b);
+        recompui_set_font_size(sHudSmash, PX(22.0f), UNIT_DP);
+        recompui_set_color(sHudSmash, &COL_GOLD);
+    }
+    recompui_set_text(sHudSmash, t);
+    recompui_set_opacity(sHudSmash, sSmashLeft > 0 ? (sSmashLeft < 6 ? (float) sSmashLeft / 6.0f : 1.0f) : 0.0f);
 
     t[0] = 0;
     od_cat(t, BUF, "CREDITS ");
@@ -1053,9 +1242,14 @@ void od_ui_hud_update(void) {
                 od_cat(t, BUF, " x");
                 od_cat_int(t, BUF, r->live.histN[i]);
             }
-            od_cat(t, BUF, "  +");
+            od_cat(t, BUF, "   ");
+            od_cat_int(t, BUF, r->live.histChips[i]);
+            od_cat(t, BUF, " x ");
+            od_cat_fixed2(t, BUF, r->live.histMult[i]);
+            od_cat(t, BUF, "   +");
             num(b, r->live.histPts[i]);
             od_cat(t, BUF, b);
+            recompui_set_color(sHudHist[i], hist_color(r->live.histKind[i]));
             recompui_set_text(sHudHist[i], t);
             recompui_set_opacity(sHudHist[i], a);
         } else {
@@ -1109,10 +1303,12 @@ void od_ui_init(void) {
     recompui_set_left(panel, PX(24), UNIT_DP);
     recompui_set_bottom(panel, PX(24), UNIT_DP);
     outline(panel, &COL_LINE, 1);
+    sHudCombo = text(sHudCtx, panel, "", 26, &COL_TEXT);
+    sHudSmash = text(sHudCtx, panel, "", 20, &COL_TEXT);
+    recompui_set_opacity(sHudSmash, 0.0f);
     sHudBlind = text(sHudCtx, panel, "", 12, &COL_DIM);
     sHudScore = text(sHudCtx, panel, "", 20, &COL_CYAN);
     sHudMath = text(sHudCtx, panel, "", 24, &COL_RED);
-    sHudCombo = text(sHudCtx, panel, "", 14, &COL_TEXT);
     sHudCredits = text(sHudCtx, panel, "", 14, &COL_GOLD);
     sHudAbility = text(sHudCtx, panel, "", 13, &COL_DIM);
     sHudTrack = box(sHudCtx, panel, 0, &COL_LINE, 3, 0, 0);

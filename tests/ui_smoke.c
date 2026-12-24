@@ -6,6 +6,7 @@ int g_calls; unsigned long g_next = 100; int g_maxdepth;
 static int notes, longest;
 void stub_note(const char* fn, const char* s) { int n = (int) strlen(s); notes++; if (n > longest) longest = n; if (n > 100) printf("long text (%d): %.60s\n", n, s); }
 OdRun gOdRun; OdMeta gOdMeta;
+int gOdDebugTab = -1, gOdDebugPage;
 static int posted;
 void od_post_action(int a, int b) { posted++; }
 int main(void) {
@@ -33,6 +34,16 @@ int main(void) {
     od_ui_show_screen(OD_SCREEN_NONE);
     od_ui_nav(1);
     for (s = 1; s <= 5; s++) od_ui_show_screen(s);
+    /* HUD animation over many ticks, then the debug catalog on every tab and page */
+    od_run_start(&gOdRun, &gOdMeta, 5);
+    od_select_blind(&gOdRun, &level);
+    od_ui_hud_show(1);
+    for (i = 0; i < 600; i++) { if (i % 5 == 0) od_event_kills(&gOdRun, 1 + i % 3); od_event_tick(&gOdRun); od_ui_hud_update(); }
+    od_ui_hud_show(0);
+    od_debug_set(&gOdRun, 1);
+    gOdRun.phase = OD_PHASE_SHOP;
+    for (s = 0; s < 4; s++) { int pg; for (pg = 0; pg < 4; pg++) { gOdDebugTab = s; gOdDebugPage = pg; od_debug_give(&gOdRun, s, 1 + pg); od_ui_show_screen(OD_SCREEN_DEBUG); od_ui_nav(1); } }
+    od_ui_show_screen(OD_SCREEN_SHOP);
     printf("ui smoke ok: %d calls, %d text sets, longest %d\n", g_calls, notes, longest);
     return 0;
 }
