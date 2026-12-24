@@ -1,0 +1,799 @@
+From a579ecfb44507615f730baa3ad56e6b02573baa3 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 22:56:15 -0500
+Subject: [PATCH] Scoring breakdown HUD, animated combo counter, no-hit bonus
+ relabel, Konami developer mode
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_011PXLexVQRprumUC2YFEcpP
+---
+ README.md               |   6 ++
+ src/overdrive/od.h      |  10 ++
+ src/overdrive/od_game.c |  45 ++++++++-
+ src/overdrive/od_game.h |   9 +-
+ src/overdrive/od_run.c  |  86 +++++++++++++++-
+ src/overdrive/od_ui.c   | 216 ++++++++++++++++++++++++++++++++++++++--
+ tests/od_test.c         |  49 +++++++++
+ tests/ui_smoke.c        |  11 ++
+ 8 files changed, 414 insertions(+), 18 deletions(-)
+
+diff --git a/README.md b/README.md
+index 62a6383..e109474 100644
+--- a/README.md
++++ b/README.md
+@@ -43,3 +43,9 @@ RecompModTool mod.toml build      # -> build/StarFox64Overdrive.nrm
+ 3. Intro skipping presses START for you, which only works on planets cleared in your save. Stage music after a skip is restored by hand for Solar, Zoness, Area 6, Sector Y and Venom.
+ 4. UI callbacks may run off the game thread; clicks go through a small mailbox, but this is untested.
+ 5. Score targets and prices are first guesses, not playtested.
++
++## Developer mode
++
++Open the shop and enter the Konami code on the D-Pad / buttons: Up Up Down Down Left Right Left Right B A. `DEBUG MODE ENABLED`
++appears, the shop is free, and a DEBUG CATALOG button lets you equip any item (press an equipped chip to remove it). Enter the
++code again to turn it off. Runs played with it are never recorded in your bests.
+diff --git a/src/overdrive/od.h b/src/overdrive/od.h
+index 7904633..59ddc94 100644
+--- a/src/overdrive/od.h
++++ b/src/overdrive/od.h
+@@ -292,6 +292,9 @@ typedef struct {
+     int abPerfect;   /* Perfect Run: ticks without damage */
+ 
+     int histCount;
++    int histChips[OD_HIST];  /* breakdown of the entry: chips x mult (x100) */
++    int histMult[OD_HIST];
++    int evChips, evMult;     /* scratch: chips and multiplier of the scoring event in progress */
+     int histKind[OD_HIST];
+     int histPts[OD_HIST];
+     int histN[OD_HIST]; /* how many events were merged into the entry */
+@@ -322,6 +325,8 @@ typedef struct {
+     OdEquip equip[OD_EQUIP_SLOTS];
+     int passive[OD_PASSIVE_SLOTS];
+     int mod[OD_MOD_SLOTS];
++    int debug;     /* Konami developer mode: free shop, any item. Never saved, and the run is not recorded in OdMeta. */
++    int debugUsed; /* debug mode was on at some point in this run */
+     int active; /* equipped Active Ability (OdAbilityId, 0 = none) */
+     int bossesCleared;
+ 
+@@ -405,6 +410,11 @@ int od_free_mod_slot(const OdRun* r);
+ int od_sell_mod(OdRun* r, int slot);
+ int od_sell_active(OdRun* r);
+ int od_combo_timer_pct(const OdRun* r); /* 0-100, how much of the combo window is left */
++
++/* Developer mode (Konami code in the shop). kind: 0 equipment, 1 Flight Card, 2 Upgrade, 3 Active Ability. */
++void od_debug_set(OdRun* r, int on);
++int od_debug_give(OdRun* r, int kind, int id);
++int od_debug_remove(OdRun* r, int kind, int index);
+ int od_activate_ability(OdRun* r);        /* returns the ability id if it fired, else 0 */
+ int od_ability_ready(const OdRun* r);     /* 1 = can be fired now */
+ int od_ability_seconds_left(const OdRun* r); /* shown on the HUD: effect time, or cooldown */
+diff --git a/src/overdrive/od_game.c b/src/overdrive/od_game.c
+index 09433a6..adae5c0 100644
+--- a/src/overdrive/od_game.c
++++ b/src/overdrive/od_game.c
+@@ -55,6 +55,9 @@ static Actor* sPrevHelpActor; /* wingman rescue detection (Road to Venom) */
+ /* menu input: our own edge detection + a short lockout after each screen change */
+ static u16 sPrevHold;
+ static int sInputLock;
++int gOdDebugTab = -1;
++int gOdDebugPage;
++static int sKonamiIdx;
+ static int sPrevDUp; /* D-Pad Up edge detection for the Active Ability */
+ 
+ /* ---- in-world effects for Active Abilities ----
+@@ -142,6 +145,7 @@ static void mark_all_stages_cleared(void);
+ 
+ static void start_run(void) {
+     sRunCounter++;
++    gOdDebugTab = -1;
+     mark_all_stages_cleared();
+     od_run_start(&gOdRun, &gOdMeta, (unsigned int) gGameFrameCount * 2654435761u + (unsigned int) sRunCounter * 40503u);
+ }
+@@ -248,6 +252,22 @@ static void apply_action(int act, int arg) {
+                 start_run();
+             }
+             break;
++        case OD_ACT_DEBUG_VIEW:
++            if (gOdRun.debug) {
++                if (arg < 0) {
++                    gOdDebugTab = -1;
++                } else {
++                    gOdDebugTab = (arg / 100) & 3;
++                    gOdDebugPage = arg % 100;
++                }
++            }
++            break;
++        case OD_ACT_DEBUG_GIVE:
++            od_debug_give(&gOdRun, arg / 1000, arg % 1000);
++            break;
++        case OD_ACT_DEBUG_REMOVE:
++            od_debug_remove(&gOdRun, arg / 1000, arg % 1000);
++            break;
+         case OD_ACT_MODE_SELECT:
+             sMode = OD_MODE_UNSET;
+             gOdRun.phase = OD_PHASE_IDLE;
+@@ -274,7 +294,7 @@ static int wanted_screen(void) {
+         case OD_PHASE_CASHOUT:
+             return OD_SCREEN_CASHOUT;
+         case OD_PHASE_SHOP:
+-            return OD_SCREEN_SHOP;
++            return (gOdRun.debug && gOdDebugTab >= 0) ? OD_SCREEN_DEBUG : OD_SCREEN_SHOP;
+         case OD_PHASE_RUN_OVER:
+             return OD_SCREEN_OVER;
+         default:
+@@ -346,6 +366,29 @@ RECOMP_HOOK("Game_Update") void od_on_game_update_pre(void) {
+         u16 hold = gControllerHold[0].button;
+         u16 edge = hold & ~sPrevHold; /* buttons that went down this frame */
+         sPrevHold = hold;
++        /* Konami code, only while the shop (or its debug catalog) is open */
++        if ((sShownScreen == OD_SCREEN_SHOP || sShownScreen == OD_SCREEN_DEBUG) && gOdRun.phase == OD_PHASE_SHOP) {
++            static const u16 code[10] = { CONT_UP, CONT_UP, CONT_DOWN, CONT_DOWN, CONT_LEFT, CONT_RIGHT, CONT_LEFT, CONT_RIGHT, CONT_B, CONT_A };
++            u16 pressed = edge & (CONT_UP | CONT_DOWN | CONT_LEFT | CONT_RIGHT | CONT_A | CONT_B);
++            if (pressed != 0) {
++                if (pressed == code[sKonamiIdx]) {
++                    sKonamiIdx++;
++                } else {
++                    sKonamiIdx = (pressed == code[0]) ? 1 : 0;
++                }
++                if (sKonamiIdx >= 10) {
++                    sKonamiIdx = 0;
++                    od_debug_set(&gOdRun, !gOdRun.debug);
++                    gOdDebugTab = -1;
++                    recomp_printf("[Overdrive] developer mode %d\n", gOdRun.debug);
++                    edge &= ~CONT_A; /* the final A must not press the highlighted button */
++                    sInputLock = 12;
++                    sUiDirty = 1;
++                }
++            }
++        } else {
++            sKonamiIdx = 0;
++        }
+         if (sShownScreen != OD_SCREEN_NONE) {
+             od_ui_poll_hover();
+             if (sInputLock > 0) {
+diff --git a/src/overdrive/od_game.h b/src/overdrive/od_game.h
+index eba03d4..a9c2ba5 100644
+--- a/src/overdrive/od_game.h
++++ b/src/overdrive/od_game.h
+@@ -13,7 +13,8 @@ typedef enum {
+     OD_SCREEN_BLIND,
+     OD_SCREEN_CASHOUT,
+     OD_SCREEN_SHOP,
+-    OD_SCREEN_OVER
++    OD_SCREEN_OVER,
++    OD_SCREEN_DEBUG
+ } OdScreen;
+ 
+ typedef enum {
+@@ -30,9 +31,13 @@ typedef enum {
+     OD_ACT_SELL_ACTIVE,
+     OD_ACT_LEAVE,
+     OD_ACT_NEW_RUN,
+-    OD_ACT_MODE_SELECT
++    OD_ACT_MODE_SELECT,
++    OD_ACT_DEBUG_VIEW,   /* arg: -1 back to the shop, else tab * 100 + page */
++    OD_ACT_DEBUG_GIVE,   /* arg: kind * 1000 + id */
++    OD_ACT_DEBUG_REMOVE  /* arg: kind * 1000 + slot */
+ } OdAction;
+ 
++extern int gOdDebugTab, gOdDebugPage; /* developer-mode catalog view, -1 tab = closed */
+ extern OdRun gOdRun;
+ extern OdMeta gOdMeta;
+ 
+diff --git a/src/overdrive/od_run.c b/src/overdrive/od_run.c
+index c573d5f..53a9445 100644
+--- a/src/overdrive/od_run.c
++++ b/src/overdrive/od_run.c
+@@ -433,7 +433,7 @@ static void add_points(OdRun* r, int* bucket, int pts) {
+     }
+ }
+ 
+-static void hist_push(OdRun* r, int kind, int pts) {
++static void hist_push(OdRun* r, int kind, int pts, int chips, int mult) {
+     OdLive* L = &r->live;
+     int i;
+     if (pts <= 0) {
+@@ -443,6 +443,8 @@ static void hist_push(OdRun* r, int kind, int pts) {
+         L->histPts[0] = clamp_i(L->histPts[0] + pts, 0, OD_MAX_SCORE);
+         L->histN[0]++;
+         L->histAge[0] = 0;
++        L->histChips[0] = chips;
++        L->histMult[0] = mult;
+         return;
+     }
+     if (L->histCount < OD_HIST) {
+@@ -453,11 +455,15 @@ static void hist_push(OdRun* r, int kind, int pts) {
+         L->histPts[i] = L->histPts[i - 1];
+         L->histN[i] = L->histN[i - 1];
+         L->histAge[i] = L->histAge[i - 1];
++        L->histChips[i] = L->histChips[i - 1];
++        L->histMult[i] = L->histMult[i - 1];
+     }
+     L->histKind[0] = kind;
+     L->histPts[0] = pts;
+     L->histN[0] = 1;
+     L->histAge[0] = 0;
++    L->histChips[0] = chips;
++    L->histMult[0] = mult;
+ }
+ 
+ int od_combo_timer_pct(const OdRun* r) {
+@@ -557,6 +563,8 @@ void od_event_kills(OdRun* r, int n) {
+         }
+         for (rp = 0; rp < reps; rp++) {
+             int pts = points_for(chips, calc_mult(r, extra));
++            r->live.evChips = chips;
++            r->live.evMult = calc_mult(r, extra);
+             if (rp == 0 && r->active == OD_AB_BOUNTY_HUNTER && r->live.abMark) {
+                 r->live.abMark = 0;
+                 pts = clamp_i(pts, 0, OD_MAX_SCORE / 3) * 3;
+@@ -621,7 +629,7 @@ void od_event_kills(OdRun* r, int n) {
+     }
+     r->live.lastPoints = r->live.score - before;
+     hist_push(r, bombKill ? OD_H_BOMB : (r->live.burstKills >= 3 ? OD_H_TRIPLE : (r->live.formationKills >= 2 ? OD_H_FORMATION : OD_H_KILL)),
+-              r->live.score - before);
++              r->live.score - before, r->live.evChips, r->live.evMult);
+ }
+ 
+ int od_event_damage(OdRun* r) {
+@@ -796,7 +804,7 @@ void od_event_tick(OdRun* r) {
+                     add_points(r, &r->live.scoreSkill,
+                                clamp_i(points_for(od_hud_chips(r), calc_mult(r, 0)), 0, OD_MAX_SCORE / 5) * 5);
+                 }
+-                hist_push(r, OD_H_ABILITY, r->live.score - before);
++                hist_push(r, OD_H_ABILITY, r->live.score - before, od_hud_chips(r) * 5, calc_mult(r, 0));
+             }
+             r->live.abMark = 0;
+             r->live.abRollLeft = 0;
+@@ -828,7 +836,7 @@ void od_event_tick(OdRun* r) {
+         for (rp = 0; rp < reps; rp++) {
+             int before = r->live.score;
+             add_points(r, &r->live.scoreSkill, points_for(20, calc_mult(r, 0)));
+-            hist_push(r, OD_H_SKILL, r->live.score - before);
++            hist_push(r, OD_H_SKILL, r->live.score - before, 20, calc_mult(r, 0));
+         }
+     }
+ }
+@@ -929,6 +937,9 @@ int od_skip_blind(OdRun* r) {
+ static void finish_run(OdRun* r, OdMeta* m, int reason) {
+     r->overReason = reason;
+     r->phase = OD_PHASE_RUN_OVER;
++    if (r->debugUsed) {
++        return; /* developer-mode runs are never recorded */
++    }
+     m->runsPlayed++;
+     if (r->ante > m->bestAnte) {
+         m->bestAnte = r->ante;
+@@ -1163,6 +1174,9 @@ static int pick_item(OdRun* r, int kind, int rarity, const int* avoid, int numAv
+ }
+ 
+ int od_shop_item_price(const OdRun* r, const OdShopItem* it) {
++    if (r->debug) {
++        return 0;
++    }
+     if (it->isPassive) {
+         return od_rarity_base_price(od_passive_def(it->id)->rarity);
+     }
+@@ -1312,7 +1326,9 @@ int od_shop_reroll(OdRun* r) {
+     if (r->phase != OD_PHASE_SHOP) {
+         return 0;
+     }
+-    if (r->chaosFree > 0) {
++    if (r->debug) {
++        /* free */
++    } else if (r->chaosFree > 0) {
+         r->chaosFree--;
+     } else if (r->freeRerolls > 0) {
+         r->freeRerolls--;
+@@ -1442,3 +1458,63 @@ void od_shop_leave(OdRun* r) {
+     }
+     r->phase = OD_PHASE_BLIND_SELECT;
+ }
++
++/* ---- developer mode ---- */
++
++void od_debug_set(OdRun* r, int on) {
++    r->debug = on ? 1 : 0;
++    if (on) {
++        r->debugUsed = 1;
++    }
++    if (r->phase == OD_PHASE_SHOP) {
++        refresh_shop(r); /* prices follow the mode */
++    }
++}
++
++/* Equip anything without paying. A full slot group replaces its last slot, so combinations can be swapped freely. */
++int od_debug_give(OdRun* r, int kind, int id) {
++    if (!r->debug || id <= 0) {
++        return 0;
++    }
++    r->debugUsed = 1;
++    if (kind == 3) {
++        r->active = id;
++    } else if (kind == 2) {
++        int slot = od_free_mod_slot(r);
++        r->mod[slot < 0 ? OD_MOD_SLOTS - 1 : slot] = id;
++    } else if (kind == 1) {
++        int slot = od_free_passive_slot(r);
++        slot = slot < 0 ? OD_PASSIVE_SLOTS - 1 : slot;
++        r->passive[slot] = id;
++        r->passiveAge[slot] = 0;
++        retarget(r);
++    } else {
++        const OdEquipDef* d = od_equip_def(id);
++        OdEquip* e = &r->equip[d->slot];
++        if (e->id == id) {
++            e->level = e->level >= d->maxLevel ? 1 : e->level + 1; /* cycles through the levels */
++        } else {
++            e->id = id;
++            e->level = 1;
++        }
++    }
++    return 1;
++}
++
++/* Developer mode: take an item out of the loadout. kind 1 Flight Card, 2 Upgrade, 3 Active Ability (index is the slot). */
++int od_debug_remove(OdRun* r, int kind, int index) {
++    if (!r->debug) {
++        return 0;
++    }
++    if (kind == 3) {
++        r->active = 0;
++    } else if (kind == 2 && index >= 0 && index < OD_MOD_SLOTS) {
++        r->mod[index] = OD_MOD_NONE;
++    } else if (kind == 1 && index >= 0 && index < OD_PASSIVE_SLOTS) {
++        r->passive[index] = 0;
++        retarget(r);
++    } else {
++        return 0;
++    }
++    return 1;
++}
+diff --git a/src/overdrive/od_ui.c b/src/overdrive/od_ui.c
+index fd13cda..9c88cbc 100644
+--- a/src/overdrive/od_ui.c
++++ b/src/overdrive/od_ui.c
+@@ -33,11 +33,13 @@ static int sHudVisible = 0;
+ 
+ /* HUD labels */
+ static RecompuiResource sHudBlind, sHudScore, sHudMath, sHudCombo, sHudCredits;
+-#define HUD_SIG 16
++#define HUD_SIG 20
+ static int sHudSig[HUD_SIG];
+ static RecompuiResource sHudAbility;
+ static RecompuiResource sHudTrack, sHudFill, sHudHistPanel, sHudHist[OD_HIST], sHudToast, sHudToastTxt, sHudFrame;
++static RecompuiResource sHudSmash;
+ static int sHudFrameCtr;
++static int sPrevCombo, sPulse, sShake, sSmashLeft, sSmashChips, sSmashMult, sSmashPts, sPrevEvSig;
+ static int sToastLeft; /* ticks the toast stays up */
+ static int sPrevAbLeft, sPrevAbCd, sPrevActive;
+ static char sToastText[128];
+@@ -62,6 +64,7 @@ static int sNavCount;
+ static int sSel;
+ static int sLastScreen = -1; /* rebuilding the same screen (after a buy) keeps your highlight */
+ static int sBuildLate; /* set while building the loadout so its buttons are navigated last */
++static int sChipRemove, sChipArg; /* debug catalog: loadout chips remove their item when pressed */
+ static int sNextInfoKind, sNextInfoId; /* info for the next button() call */
+ static volatile int sHoverReq = -1;     /* button index the mouse is over (written by the UI thread, read by the game) */
+ static RecompuiResource sInfoName = RECOMPUI_NULL_RESOURCE;
+@@ -179,6 +182,10 @@ static void header_row(RecompuiContext c, RecompuiResource parent, const char* t
+     RecompuiResource row = box(c, parent, 1, 0, 0, 0, 0);
+     recompui_set_align_items(row, ALIGN_ITEMS_CENTER);
+     text(c, row, title, 36, tcol);
++    if (gOdRun.debug) {
++        RecompuiResource tag = text(c, row, "   DEBUG MODE ENABLED", 20, &COL_RED);
++        recompui_set_margin_left(tag, PX(12), UNIT_DP);
++    }
+     spacer(c, row);
+     num(b, gOdRun.credits);
+     stat(c, row, "CREDITS", b, &COL_GOLD, 30);
+@@ -192,7 +199,7 @@ static void chip_line(RecompuiContext c, RecompuiResource row, const char* label
+         sBuildLate = 1;
+         sNextInfoKind = infoKind;
+         sNextInfoId = infoId;
+-        e = button(c, row, label, 0, OD_ACT_NONE, 0, w, 30);
++        e = button(c, row, label, 0, sChipRemove ? OD_ACT_DEBUG_REMOVE : OD_ACT_NONE, sChipRemove ? sChipArg : 0, w, 30);
+         sBuildLate = 0;
+         outline(e, line, 1);
+     } else {
+@@ -228,24 +235,32 @@ static void loadout(RecompuiContext c, RecompuiResource parent) {
+         od_cat(b, BUF, d->name);
+         od_cat(b, BUF, "  L");
+         od_cat_int(b, BUF, gOdRun.equip[i].level);
+-        chip_line(c, row, b, rarity_color(d->rarity), 226, 1, gOdRun.equip[i].id);
++        {
++            int keep = sChipRemove;
++            sChipRemove = 0;
++            chip_line(c, row, b, rarity_color(d->rarity), 226, 1, gOdRun.equip[i].id);
++            sChipRemove = keep;
++        }
+     }
+     {
+         const OdAbilityDef* ad = od_ability_def(gOdRun.active);
+         b[0] = 0;
+         od_cat(b, BUF, gOdRun.active ? ad->name : "No Active Ability");
++        sChipArg = 3000;
+         chip_line(c, row, b, gOdRun.active ? rarity_color(ad->rarity) : &COL_LINE, 262, 4, gOdRun.active);
+     }
+     row = box(c, panel, 1, 0, 0, 0, 6);
+     for (i = 0; i < OD_PASSIVE_SLOTS; i++) {
+         int id = gOdRun.passive[i];
+         const OdPassiveDef* d = od_passive_def(id);
++        sChipArg = 1000 + i;
+         chip_line(c, row, id ? d->name : "Empty Flight Card slot", id ? rarity_color(d->rarity) : &COL_LINE, 226, 2, id);
+     }
+     row = box(c, panel, 1, 0, 0, 0, 6);
+     for (i = 0; i < OD_MOD_SLOTS; i++) {
+         int id = gOdRun.mod[i];
+         const OdModDef* d = od_mod_def(id);
++        sChipArg = 2000 + i;
+         chip_line(c, row, id ? d->name : "Empty Upgrade slot", id ? rarity_color(d->rarity) : &COL_LINE, 288, 3, id);
+     }
+ }
+@@ -642,8 +657,14 @@ static void build_shop(RecompuiContext c, RecompuiResource body) {
+         od_cat(b, BUF, "REROLL  ");
+         od_cat_int(b, BUF, gOdRun.rerollCost);
+     }
+-    button(c, row, b, 0, OD_ACT_REROLL, 0, 366, 44);
+-    button(c, row, "NEXT BLIND", 1, OD_ACT_LEAVE, 0, 366, 44);
++    if (gOdRun.debug) {
++        button(c, row, "REROLL  (FREE)", 0, OD_ACT_REROLL, 0, 240, 44);
++        button(c, row, "DEBUG CATALOG", 0, OD_ACT_DEBUG_VIEW, 0, 240, 44);
++        button(c, row, "NEXT BLIND", 1, OD_ACT_LEAVE, 0, 240, 44);
++    } else {
++        button(c, row, b, 0, OD_ACT_REROLL, 0, 366, 44);
++        button(c, row, "NEXT BLIND", 1, OD_ACT_LEAVE, 0, 366, 44);
++    }
+ 
+     build_shop_side(c, side);
+ }
+@@ -691,6 +712,89 @@ static void build_over(RecompuiContext c, RecompuiResource body) {
+  * Click events only reach the mod if the host dispatches UI callbacks, so every screen is also fully usable with the
+  * pad: od_game.c feeds D-pad / A presses to od_ui_nav / od_ui_confirm. */
+ 
++
++/* Developer-mode catalog: every item, free. Pressing a loadout chip removes it. */
++static void build_debug(RecompuiContext c, RecompuiResource body) {
++    static const char* const tabs[4] = { "EQUIPMENT", "FLIGHT CARDS", "UPGRADES", "ACTIVES" };
++    int counts[4];
++    int tab = gOdDebugTab & 3;
++    int per = 15;
++    int pages;
++    int page;
++    int i;
++    RecompuiResource row;
++
++    counts[0] = OD_EQ_COUNT - 1;
++    counts[1] = OD_PS_COUNT - 1;
++    counts[2] = OD_MOD_COUNT - 1;
++    counts[3] = OD_AB_COUNT - 1;
++    pages = (counts[tab] + per - 1) / per;
++    page = gOdDebugPage;
++    if (page < 0) {
++        page = 0;
++    }
++    if (page >= pages) {
++        page = pages - 1;
++    }
++
++    header_row(c, body, "DEBUG CATALOG", &COL_RED);
++    recompui_set_gap(body, PX(8), UNIT_DP);
++
++    row = box(c, body, 1, 0, 0, 0, 10);
++    for (i = 0; i < 4; i++) {
++        RecompuiResource e = button(c, row, tabs[i], i == tab, OD_ACT_DEBUG_VIEW, i * 100, 232, 40);
++        (void) e;
++    }
++    {
++        int n = 0;
++        int id;
++        RecompuiResource gridRow = 0;
++        for (id = page * per + 1; id <= counts[tab] && n < per; id++, n++) {
++            const char* nm;
++            int rar;
++            char b[BUF];
++            if ((n % 5) == 0) {
++                gridRow = box(c, body, 1, 0, 0, 0, 10);
++            }
++            if (tab == 0) {
++                nm = od_equip_def(id)->name; rar = od_equip_def(id)->rarity;
++            } else if (tab == 1) {
++                nm = od_passive_def(id)->name; rar = od_passive_def(id)->rarity;
++            } else if (tab == 2) {
++                nm = od_mod_def(id)->name; rar = od_mod_def(id)->rarity;
++            } else {
++                nm = od_ability_def(id)->name; rar = od_ability_def(id)->rarity;
++            }
++            b[0] = 0;
++            od_cat(b, BUF, nm);
++            sNextInfoKind = tab + 1;
++            sNextInfoId = id;
++            {
++                RecompuiResource e = button(c, gridRow, b, 0, OD_ACT_DEBUG_GIVE, tab * 1000 + id, 228, 44);
++                outline(e, rarity_color(rar), 1);
++            }
++        }
++    }
++    row = box(c, body, 1, 0, 0, 0, 10);
++    button(c, row, "PREV PAGE", 0, OD_ACT_DEBUG_VIEW, tab * 100 + (page > 0 ? page - 1 : pages - 1), 232, 40);
++    button(c, row, "NEXT PAGE", 0, OD_ACT_DEBUG_VIEW, tab * 100 + (page + 1 < pages ? page + 1 : 0), 232, 40);
++    button(c, row, "BACK TO SHOP", 1, OD_ACT_DEBUG_VIEW, -1, 232, 40);
++    {
++        char b[BUF];
++        b[0] = 0;
++        od_cat(b, BUF, "Page ");
++        od_cat_int(b, BUF, page + 1);
++        od_cat(b, BUF, " / ");
++        od_cat_int(b, BUF, pages);
++        od_cat(b, BUF, "   Press an item to equip it (equipment: again to cycle levels). Press an equipped chip to remove it.");
++        text(c, body, b, 12, &COL_DIM);
++    }
++    sChipRemove = 1;
++    loadout(c, body);
++    sChipRemove = 0;
++    make_info_box(c, body, 1192, 64);
++}
++
+ static void style_selected(int navIndex, int selected) {
+     RecompuiResource id;
+     if (navIndex < 0 || navIndex >= sNavCount) {
+@@ -860,6 +964,9 @@ void od_ui_show_screen(int screen) {
+         case OD_SCREEN_OVER:
+             build_over(sMenuCtx, sMenuBody);
+             break;
++        case OD_SCREEN_DEBUG:
++            build_debug(sMenuCtx, sMenuBody);
++            break;
+     }
+     spacer(sMenuCtx, sMenuBody);
+     {
+@@ -889,6 +996,11 @@ void od_ui_hud_show(int show) {
+         sPrevAbCd = 0;
+         sPrevActive = 0;
+         sHudFrameCtr = 0;
++        sPrevCombo = 0;
++        sPulse = 0;
++        sShake = 0;
++        sSmashLeft = 0;
++        sPrevEvSig = 0;
+         recompui_show_context(sHudCtx);
+     } else {
+         recompui_hide_context(sHudCtx);
+@@ -902,12 +1014,26 @@ static const char* hist_label(int kind) {
+         case OD_H_FORMATION: return "FORMATION";
+         case OD_H_TRIPLE: return "TRIPLE KILL";
+         case OD_H_BOMB: return "BOMB";
+-        case OD_H_SKILL: return "SKILL";
++        case OD_H_SKILL: return "NO-HIT BONUS";
+         case OD_H_ABILITY: return "ABILITY";
+         default: return "";
+     }
+ }
+ 
++/* one colour per scoring source */
++static const RecompuiColor* hist_color(int kind) {
++    static const RecompuiColor ability = { 255, 122, 224, 255 };
++    static const RecompuiColor bomb = { 255, 150, 60, 255 };
++    switch (kind) {
++        case OD_H_FORMATION: return &COL_GREEN;
++        case OD_H_TRIPLE: return &COL_GOLD;
++        case OD_H_BOMB: return &bomb;
++        case OD_H_SKILL: return &COL_GREEN;
++        case OD_H_ABILITY: return &ability;
++        default: return &COL_CYAN;
++    }
++}
++
+ /* The HUD runs at most every other game tick, only rewrites labels whose inputs changed, and only opens the UI
+  * context when something did. Everything it shows is read from the run state, nothing accumulates. */
+ void od_ui_hud_update(void) {
+@@ -956,6 +1082,37 @@ void od_ui_hud_update(void) {
+     if (r->live.combo <= 0) {
+         pct = 0;
+     }
++
++    /* combo counter animation: pulse on every step, shake on milestones, smash line on every scoring event */
++    if (r->live.combo > sPrevCombo) {
++        sPulse = 6;
++        if (r->live.combo % 10 == 0) {
++            sShake = r->live.combo >= 50 ? 10 : (r->live.combo >= 25 ? 7 : 4);
++        }
++    }
++    sPrevCombo = r->live.combo;
++    {
++        int ev = r->live.histCount > 0 ? r->live.histPts[0] + r->live.histN[0] * 7 + r->live.histKind[0] : 0;
++        if (ev != 0 && ev != sPrevEvSig) {
++            sSmashLeft = 26;
++            sSmashChips = r->live.histChips[0];
++            sSmashMult = r->live.histMult[0];
++            sSmashPts = r->live.histPts[0];
++            if (r->target[r->current] > 0 && sSmashPts * 25 >= r->target[r->current]) {
++                sShake = sShake > 8 ? sShake : 8; /* a big hit */
++            }
++        }
++        sPrevEvSig = ev;
++    }
++    if (sPulse > 0) {
++        sPulse--;
++    }
++    if (sShake > 0) {
++        sShake--;
++    }
++    if (sSmashLeft > 0) {
++        sSmashLeft--;
++    }
+     sig[0] = r->live.score;
+     sig[1] = od_hud_chips(r);
+     sig[2] = od_hud_mult_x100(r);
+@@ -972,6 +1129,10 @@ void od_ui_hud_update(void) {
+     sig[13] = r->live.histCount > 0 ? r->live.histAge[r->live.histCount - 1] / 20 + r->live.histAge[0] / 20 : 0;
+     sig[14] = sToastLeft > 0 ? 1 : 0;
+     sig[15] = abOn;
++    sig[16] = sPulse;
++    sig[17] = sShake;
++    sig[18] = sSmashLeft;
++    sig[19] = r->live.histCount > 0 ? r->live.histMult[0] : 0;
+     for (i = 0; i < HUD_SIG; i++) {
+         if (sig[i] != sHudSig[i]) {
+             changed = 1;
+@@ -1005,9 +1166,37 @@ void od_ui_hud_update(void) {
+     recompui_set_text(sHudMath, t);
+ 
+     t[0] = 0;
+-    od_cat(t, BUF, "COMBO ");
+-    od_cat_int(t, BUF, r->live.combo);
++    if (r->live.combo > 0) {
++        int sz = 26 + (r->live.combo / 4 > 14 ? 14 : r->live.combo / 4) + sPulse * 3;
++        od_cat(t, BUF, "COMBO ");
++        od_cat_int(t, BUF, r->live.combo);
++        recompui_set_font_size(sHudCombo, PX((float) sz), UNIT_DP);
++        recompui_set_color(sHudCombo, r->live.combo >= 50 ? &COL_RED : (r->live.combo >= 25 ? &COL_GOLD : (r->live.combo >= 10 ? &COL_CYAN : &COL_TEXT)));
++    } else {
++        od_cat(t, BUF, "NO COMBO");
++        recompui_set_font_size(sHudCombo, PX(18.0f), UNIT_DP);
++        recompui_set_color(sHudCombo, &COL_DIM);
++    }
+     recompui_set_text(sHudCombo, t);
++    recompui_set_margin_left(sHudCombo, PX((float) (sShake > 0 ? ((sShake & 1) ? sShake : -sShake) : 0)), UNIT_DP);
++
++    /* smash line: chips x mult come together, then the result lands */
++    t[0] = 0;
++    if (sSmashLeft > 14) {
++        od_cat_int(t, BUF, sSmashChips);
++        od_cat(t, BUF, "  x  ");
++        od_cat_fixed2(t, BUF, sSmashMult);
++        recompui_set_font_size(sHudSmash, PX(20.0f + (float) (sSmashLeft - 14) * 0.5f), UNIT_DP);
++        recompui_set_color(sHudSmash, &COL_TEXT);
++    } else if (sSmashLeft > 0) {
++        od_cat(t, BUF, "= +");
++        num(b, sSmashPts);
++        od_cat(t, BUF, b);
++        recompui_set_font_size(sHudSmash, PX(22.0f), UNIT_DP);
++        recompui_set_color(sHudSmash, &COL_GOLD);
++    }
++    recompui_set_text(sHudSmash, t);
++    recompui_set_opacity(sHudSmash, sSmashLeft > 0 ? (sSmashLeft < 6 ? (float) sSmashLeft / 6.0f : 1.0f) : 0.0f);
+ 
+     t[0] = 0;
+     od_cat(t, BUF, "CREDITS ");
+@@ -1053,9 +1242,14 @@ void od_ui_hud_update(void) {
+                 od_cat(t, BUF, " x");
+                 od_cat_int(t, BUF, r->live.histN[i]);
+             }
+-            od_cat(t, BUF, "  +");
++            od_cat(t, BUF, "   ");
++            od_cat_int(t, BUF, r->live.histChips[i]);
++            od_cat(t, BUF, " x ");
++            od_cat_fixed2(t, BUF, r->live.histMult[i]);
++            od_cat(t, BUF, "   +");
+             num(b, r->live.histPts[i]);
+             od_cat(t, BUF, b);
++            recompui_set_color(sHudHist[i], hist_color(r->live.histKind[i]));
+             recompui_set_text(sHudHist[i], t);
+             recompui_set_opacity(sHudHist[i], a);
+         } else {
+@@ -1109,10 +1303,12 @@ void od_ui_init(void) {
+     recompui_set_left(panel, PX(24), UNIT_DP);
+     recompui_set_bottom(panel, PX(24), UNIT_DP);
+     outline(panel, &COL_LINE, 1);
++    sHudCombo = text(sHudCtx, panel, "", 26, &COL_TEXT);
++    sHudSmash = text(sHudCtx, panel, "", 20, &COL_TEXT);
++    recompui_set_opacity(sHudSmash, 0.0f);
+     sHudBlind = text(sHudCtx, panel, "", 12, &COL_DIM);
+     sHudScore = text(sHudCtx, panel, "", 20, &COL_CYAN);
+     sHudMath = text(sHudCtx, panel, "", 24, &COL_RED);
+-    sHudCombo = text(sHudCtx, panel, "", 14, &COL_TEXT);
+     sHudCredits = text(sHudCtx, panel, "", 14, &COL_GOLD);
+     sHudAbility = text(sHudCtx, panel, "", 13, &COL_DIM);
+     sHudTrack = box(sHudCtx, panel, 0, &COL_LINE, 3, 0, 0);
+diff --git a/tests/od_test.c b/tests/od_test.c
+index d88e796..17063d3 100644
+--- a/tests/od_test.c
++++ b/tests/od_test.c
+@@ -256,6 +256,55 @@ static void test_history(void) {
+     for (i = 0; i < r.live.histCount; i++) CHECK(r.live.histAge[i] <= OD_HIST_FADE_TICKS, "aged out");
+ }
+ 
++static void test_scoring_consistency(void) {
++    OdRun r; OdMeta m; int level, i, k;
++    for (k = 0; k < 20; k++) {
++        od_meta_init(&m);
++        od_run_start(&r, &m, 900 + k);
++        r.phase = OD_PHASE_BLIND_SELECT; od_select_blind(&r, &level);
++        for (i = 0; i < 3000; i++) {
++            int before = r.live.score;
++            int histBefore = r.live.histCount > 0 ? r.live.histPts[0] : 0;
++            int n = r.live.histCount > 0 ? r.live.histN[0] : 0;
++            int kindBefore = r.live.histCount > 0 ? r.live.histKind[0] : 0;
++            if (i % 7 == 0) {
++                od_event_kills(&r, 1 + (i % 3));
++                if (r.live.score > before) {
++                    int gained = r.live.score - before;
++                    int merged = r.live.histKind[0] == kindBefore && n > 0 && r.live.histN[0] == n + 1;
++                    int shown = merged ? r.live.histPts[0] - histBefore : r.live.histPts[0];
++                    CHECK(shown == gained || r.live.score >= 2000000000 - 1, "history %d vs gained %d", shown, gained);
++                }
++            }
++            od_event_tick(&r);
++            CHECK(r.live.score == r.live.scoreCombat + r.live.scoreSkill + r.live.scoreObjective, "buckets %d != %d+%d+%d",
++                  r.live.score, r.live.scoreCombat, r.live.scoreSkill, r.live.scoreObjective);
++        }
++    }
++}
++
++static void test_debug_mode(void) {
++    OdRun r; OdMeta m; int i;
++    od_meta_init(&m);
++    od_run_start(&r, &m, 77);
++    r.phase = OD_PHASE_SHOP; r.credits = 0;
++    CHECK(!od_debug_give(&r, 3, OD_AB_HYPERDRIVE), "give refused outside debug mode");
++    od_debug_set(&r, 1);
++    CHECK(od_debug_give(&r, 3, OD_AB_HYPERDRIVE) && r.active == OD_AB_HYPERDRIVE, "free active");
++    for (i = 1; i < OD_MOD_COUNT; i++) CHECK(od_debug_give(&r, 2, i), "mod %d", i);
++    for (i = 1; i < OD_PS_COUNT; i++) CHECK(od_debug_give(&r, 1, i), "passive %d", i);
++    for (i = 1; i < OD_EQ_COUNT; i++) CHECK(od_debug_give(&r, 0, i), "equip %d", i);
++    CHECK(od_debug_remove(&r, 1, 0) && r.passive[0] == 0, "remove passive");
++    CHECK(od_debug_remove(&r, 3, 0) && r.active == 0, "remove active");
++    CHECK(od_shop_item_price(&r, &r.shop[0]) == 0, "shop is free");
++    CHECK(r.credits == 0, "no credits spent");
++    od_debug_set(&r, 0);
++    CHECK(!od_debug_give(&r, 3, OD_AB_HYPERDRIVE), "off again");
++    od_debug_set(&r, 1);
++    for (i = 0; i < 50; i++) { r.phase = OD_PHASE_STAGE; od_stage_end(&r, &m, 0); if (r.phase == OD_PHASE_RUN_OVER) break; }
++    CHECK(m.runsPlayed == 0 && m.bestScore == 0, "meta untouched %d", m.runsPlayed);
++}
++
+ static void test_abilities(void) {
+     OdRun r; OdMeta m; int level, i, a, kinds[4] = { 0, 0, 0, 0 }, pts;
+     od_meta_init(&m);
+diff --git a/tests/ui_smoke.c b/tests/ui_smoke.c
+index 7fdbc41..b37c76b 100644
+--- a/tests/ui_smoke.c
++++ b/tests/ui_smoke.c
+@@ -6,6 +6,7 @@ int g_calls; unsigned long g_next = 100; int g_maxdepth;
+ static int notes, longest;
+ void stub_note(const char* fn, const char* s) { int n = (int) strlen(s); notes++; if (n > longest) longest = n; if (n > 100) printf("long text (%d): %.60s\n", n, s); }
+ OdRun gOdRun; OdMeta gOdMeta;
++int gOdDebugTab = -1, gOdDebugPage;
+ static int posted;
+ void od_post_action(int a, int b) { posted++; }
+ int main(void) {
+@@ -33,6 +34,16 @@ int main(void) {
+     od_ui_show_screen(OD_SCREEN_NONE);
+     od_ui_nav(1);
+     for (s = 1; s <= 5; s++) od_ui_show_screen(s);
++    /* HUD animation over many ticks, then the debug catalog on every tab and page */
++    od_run_start(&gOdRun, &gOdMeta, 5);
++    od_select_blind(&gOdRun, &level);
++    od_ui_hud_show(1);
++    for (i = 0; i < 600; i++) { if (i % 5 == 0) od_event_kills(&gOdRun, 1 + i % 3); od_event_tick(&gOdRun); od_ui_hud_update(); }
++    od_ui_hud_show(0);
++    od_debug_set(&gOdRun, 1);
++    gOdRun.phase = OD_PHASE_SHOP;
++    for (s = 0; s < 4; s++) { int pg; for (pg = 0; pg < 4; pg++) { gOdDebugTab = s; gOdDebugPage = pg; od_debug_give(&gOdRun, s, 1 + pg); od_ui_show_screen(OD_SCREEN_DEBUG); od_ui_nav(1); } }
++    od_ui_show_screen(OD_SCREEN_SHOP);
+     printf("ui smoke ok: %d calls, %d text sets, longest %d\n", g_calls, notes, longest);
+     return 0;
+ }
+-- 
+2.43.0
+
