@@ -65,21 +65,25 @@ static int sPrevDUp; /* D-Pad Up edge detection for the Active Ability */
  * no-ops when the effect pool is full, nothing here keeps pointers, and the per-tick spawn count is capped, so the
  * effect pool cannot be exhausted or leaked by this code. */
 extern void Effect_Sparkle_Spawn(f32 xPos, f32 yPos, f32 zPos, f32 scale2);
-extern void Effect_FireSmoke1_SpawnMoving(f32 xPos, f32 yPos, f32 zPos, f32 xVel, f32 yVel, f32 zVel, f32 scale2);
 
 static const f32 sRingX[8] = { 1.0f, 0.707f, 0.0f, -0.707f, -1.0f, -0.707f, 0.0f, 0.707f };
 static const f32 sRingY[8] = { 0.0f, 0.707f, 1.0f, 0.707f, 0.0f, -0.707f, -1.0f, -0.707f };
 static int sVfxPrevLeft, sVfxPrevActive, sVfxPrevCd, sVfxPhase;
 
-static void vfx_ring(const Player* pl, f32 radius, f32 scale, int smoke) {
+static int sVfxSpawned; /* spawns this tick, capped */
+
+static void vfx_spark(f32 x, f32 y, f32 z, f32 scale) {
+    if (sVfxSpawned >= 10) {
+        return;
+    }
+    sVfxSpawned++;
+    Effect_Sparkle_Spawn(x, y, z, scale);
+}
+
+static void vfx_ring(const Player* pl, f32 radius, f32 scale) {
     int i;
     for (i = 0; i < 8; i++) {
-        f32 x = pl->pos.x + sRingX[i] * radius;
-        f32 y = pl->pos.y + sRingY[i] * radius;
-        Effect_Sparkle_Spawn(x, y, pl->pos.z, scale);
-        if (smoke) {
-            Effect_FireSmoke1_SpawnMoving(pl->pos.x, pl->pos.y, pl->pos.z, sRingX[i] * 12.0f, sRingY[i] * 12.0f, 0.0f, 2.0f);
-        }
+        vfx_spark(pl->pos.x + sRingX[i] * radius, pl->pos.y + sRingY[i] * radius, pl->pos.z, scale);
     }
 }
 
@@ -90,6 +94,7 @@ static void od_vfx_tick(const Player* pl) {
     int fired;
     int ended;
 
+    sVfxSpawned = 0;
     if (!r->active || r->active != sVfxPrevActive) {
         sVfxPrevActive = r->active;
         sVfxPrevLeft = left;
@@ -101,21 +106,26 @@ static void od_vfx_tick(const Player* pl) {
     sVfxPrevLeft = left;
     sVfxPrevCd = cd;
 
+    /* effects are optional (config), and only ever spawned during plain gameplay with a sane Arwing position */
+    if (recomp_get_config_u32("ability_vfx") != 0 || gGameState != GSTATE_PLAY || gPlayState != PLAY_UPDATE ||
+        pl->state != PLAYERSTATE_ACTIVE) {
+        return;
+    }
+    if (!(pl->pos.x > -30000.0f && pl->pos.x < 30000.0f && pl->pos.y > -30000.0f && pl->pos.y < 30000.0f &&
+          pl->pos.z > -200000.0f && pl->pos.z < 200000.0f)) {
+        return;
+    }
     if (fired) {
-        vfx_ring(pl, 140.0f, 5.0f, 1);   /* activation: expanding ring of sparks and smoke */
-        vfx_ring(pl, 70.0f, 4.0f, 0);
+        recomp_printf("[Overdrive] vfx: activation\n");
+        vfx_ring(pl, 140.0f, 5.0f);
+        vfx_ring(pl, 70.0f, 4.0f);
     } else if (ended) {
-        vfx_ring(pl, 100.0f, 3.0f, 0);   /* expiry: a smaller ring */
+        vfx_ring(pl, 100.0f, 3.0f);
     } else if (left > 0) {
-        /* while active: one orbiting spark every 3rd tick, a glow around the Arwing; trail from the wings */
         sVfxPhase++;
-        if ((sVfxPhase % 3) == 0) {
-            int k = (sVfxPhase / 3) & 7;
-            Effect_Sparkle_Spawn(pl->pos.x + sRingX[k] * 90.0f, pl->pos.y + sRingY[k] * 90.0f, pl->pos.z, 3.0f);
-        }
-        if ((sVfxPhase % 6) == 0) {
-            Effect_FireSmoke1_SpawnMoving(pl->pos.x - 60.0f, pl->pos.y, pl->pos.z + 40.0f, 0.0f, 0.0f, 8.0f, 1.5f);
-            Effect_FireSmoke1_SpawnMoving(pl->pos.x + 60.0f, pl->pos.y, pl->pos.z + 40.0f, 0.0f, 0.0f, 8.0f, 1.5f);
+        if ((sVfxPhase % 4) == 0) {
+            int k = (sVfxPhase / 4) & 7;
+            vfx_spark(pl->pos.x + sRingX[k] * 90.0f, pl->pos.y + sRingY[k] * 90.0f, pl->pos.z, 3.0f);
         }
     }
 }

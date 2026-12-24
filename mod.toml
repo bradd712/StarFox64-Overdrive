@@ -83,3 +83,11 @@ description = "OverDrive: load each stage's audio banks like the map does. Turn 
 type = "Enum"
 options = [ "On", "Off" ]
 default = "On"
+
+[[manifest.config_options]]
+id = "ability_vfx"
+name = "Ability Effects"
+description = "OverDrive: spark effects around the Arwing when an Active Ability fires. Turn off if the game crashes after using one."
+type = "Enum"
+options = [ "On", "Off" ]
+default = "On"
