@@ -418,7 +418,16 @@ RECOMP_HOOK("Game_Update") void od_on_game_update_pre(void) {
             }
             /* keep the map underneath from reacting. Only the press edge is cleared: the game derives presses from
              * the hold state itself, so touching hold would make it see a fresh press every frame. */
-            gControllerPress[0].button = 0;
+            {
+                int pi;
+                /* the hub is the game's own map, which also reads the stick (camera and cursor): scrolling a menu with the
+                 * stick would otherwise spin the map camera underneath for as long as you sit here */
+                for (pi = 0; pi < 4; pi++) {
+                    gControllerPress[pi].button = 0;
+                    gControllerPress[pi].stick_x = 0;
+                    gControllerPress[pi].stick_y = 0;
+                }
+            }
         }
     }
 }

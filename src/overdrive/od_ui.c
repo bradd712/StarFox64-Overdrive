@@ -810,6 +810,8 @@ static void style_selected(int navIndex, int selected) {
 }
 
 /* Fill the description box for the highlighted button (shop only). */
+static int sInfoShownKind = -1, sInfoShownId = -1;
+
 static void update_info(int navIndex) {
     const char* name = 0;
     const char* desc = 0;
@@ -821,6 +823,11 @@ static void update_info(int navIndex) {
         return;
     }
     bd = &sBtns[sNav[navIndex]];
+    if (bd->infoKind == sInfoShownKind && bd->infoId == sInfoShownId) {
+        return; /* nothing new to show: leave the labels alone */
+    }
+    sInfoShownKind = bd->infoKind;
+    sInfoShownId = bd->infoId;
     if (bd->infoKind == 1) {
         const OdEquipDef* d = od_equip_def(bd->infoId);
         name = d->name; desc = d->desc; rarity = d->rarity; kind = "EQUIPMENT";
@@ -875,7 +882,7 @@ static void build_nav(int keepSel) {
 
 void od_ui_nav(int dir) {
     int next;
-    if (!sMenuVisible || sNavCount == 0 || dir == 0) {
+    if (!sMenuVisible || sNavCount <= 1 || dir == 0) {
         return;
     }
     next = (sSel + (dir > 0 ? 1 : sNavCount - 1)) % sNavCount;
@@ -944,6 +951,8 @@ void od_ui_show_screen(int screen) {
     sInfoDesc = RECOMPUI_NULL_RESOURCE;
     sInfoKind = RECOMPUI_NULL_RESOURCE;
     sHoverReq = -1;
+    sInfoShownKind = -1;
+    sInfoShownId = -1;
     sMenuBody = box(sMenuCtx, root, 0, 0, 0, 0, 0);
     recompui_set_width(sMenuBody, 100.0f, UNIT_PERCENT);
     recompui_set_height(sMenuBody, 100.0f, UNIT_PERCENT);
