@@ -433,6 +433,41 @@ static void add_points(OdRun* r, int* bucket, int pts) {
     }
 }
 
+static void hist_push(OdRun* r, int kind, int pts) {
+    OdLive* L = &r->live;
+    int i;
+    if (pts <= 0) {
+        return;
+    }
+    if (L->histCount > 0 && L->histKind[0] == kind && L->histAge[0] < 30) { /* merge quick repeats */
+        L->histPts[0] = clamp_i(L->histPts[0] + pts, 0, OD_MAX_SCORE);
+        L->histN[0]++;
+        L->histAge[0] = 0;
+        return;
+    }
+    if (L->histCount < OD_HIST) {
+        L->histCount++;
+    }
+    for (i = L->histCount - 1; i > 0; i--) {
+        L->histKind[i] = L->histKind[i - 1];
+        L->histPts[i] = L->histPts[i - 1];
+        L->histN[i] = L->histN[i - 1];
+        L->histAge[i] = L->histAge[i - 1];
+    }
+    L->histKind[0] = kind;
+    L->histPts[0] = pts;
+    L->histN[0] = 1;
+    L->histAge[0] = 0;
+}
+
+int od_combo_timer_pct(const OdRun* r) {
+    int window = od_combo_window(r) * (r->active == OD_AB_COMBO_ACCELERATOR && r->live.abLeft > 0 ? 2 : 1);
+    if (r->live.combo <= 0 || window <= 0) {
+        return 0;
+    }
+    return clamp_i((r->live.comboTimer * 100) / window, 0, 100);
+}
+
 /* Time Dilation: scoring events repeat during Boss Blinds. */
 static int event_reps(const OdRun* r) {
     if (od_current_blind_kind(r) == OD_BLIND_BOSS) {
@@ -585,6 +620,8 @@ void od_event_kills(OdRun* r, int n) {
         }
     }
     r->live.lastPoints = r->live.score - before;
+    hist_push(r, bombKill ? OD_H_BOMB : (r->live.burstKills >= 3 ? OD_H_TRIPLE : (r->live.formationKills >= 2 ? OD_H_FORMATION : OD_H_KILL)),
+              r->live.score - before);
 }
 
 int od_event_damage(OdRun* r) {
@@ -754,10 +791,12 @@ void od_event_tick(OdRun* r) {
         if (r->live.abLeft == 0) {
             if (r->active == OD_AB_OVERDRIVE_SHIELD) {
                 int rp2;
+                int before = r->live.score;
                 for (rp2 = 0; rp2 < event_reps(r); rp2++) {
                     add_points(r, &r->live.scoreSkill,
                                clamp_i(points_for(od_hud_chips(r), calc_mult(r, 0)), 0, OD_MAX_SCORE / 5) * 5);
                 }
+                hist_push(r, OD_H_ABILITY, r->live.score - before);
             }
             r->live.abMark = 0;
             r->live.abRollLeft = 0;
@@ -771,13 +810,25 @@ void od_event_tick(OdRun* r) {
             r->live.comboTimer = 0;
             r->live.tierRun = 0;
             r->live.lastTier = 0;
+            r->live.histCount = 0; /* the history belongs to the combo */
+        }
+    }
+    {
+        int h;
+        for (h = 0; h < r->live.histCount; h++) {
+            r->live.histAge[h]++;
+        }
+        while (r->live.histCount > 0 && r->live.histAge[r->live.histCount - 1] > OD_HIST_FADE_TICKS) {
+            r->live.histCount--;
         }
     }
     /* skill points: every 5 undamaged seconds */
     if (r->live.ticksSinceDamage > 0 && r->live.ticksSinceDamage % (5 * OD_TICKS_PER_SEC) == 0) {
         reps = event_reps(r);
         for (rp = 0; rp < reps; rp++) {
+            int before = r->live.score;
             add_points(r, &r->live.scoreSkill, points_for(20, calc_mult(r, 0)));
+            hist_push(r, OD_H_SKILL, r->live.score - before);
         }
     }
 }

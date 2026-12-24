@@ -237,6 +237,25 @@ static void test_mods(void) {
     r.mod[1] = OD_MOD_REINFORCED_WINGS; CHECK(od_damage_scale_pct(&r) == 75, "wings");
 }
 
+static void test_history(void) {
+    OdRun r; OdMeta m; int level, i;
+    od_meta_init(&m);
+    od_run_start(&r, &m, 5);
+    r.phase = OD_PHASE_BLIND_SELECT; od_select_blind(&r, &level);
+    CHECK(od_combo_timer_pct(&r) == 0 && r.live.histCount == 0, "empty at start");
+    od_event_kills(&r, 1);
+    CHECK(r.live.histCount == 1 && r.live.histPts[0] > 0, "kill logged");
+    CHECK(od_combo_timer_pct(&r) > 90, "timer full after a kill %d", od_combo_timer_pct(&r));
+    for (i = 0; i < 60; i++) od_event_tick(&r);
+    CHECK(od_combo_timer_pct(&r) < 60 && od_combo_timer_pct(&r) > 0, "timer drains %d", od_combo_timer_pct(&r));
+    for (i = 0; i < 60; i++) od_event_tick(&r);
+    CHECK(r.live.combo == 0 && r.live.histCount == 0, "history cleared on combo break");
+    /* bounded: many distinct events never exceed the ring */
+    for (i = 0; i < 200; i++) { od_event_kills(&r, 1 + (i % 4)); od_event_tick(&r); od_event_tick(&r); od_event_tick(&r); }
+    CHECK(r.live.histCount >= 0 && r.live.histCount <= OD_HIST, "history bounded %d", r.live.histCount);
+    for (i = 0; i < r.live.histCount; i++) CHECK(r.live.histAge[i] <= OD_HIST_FADE_TICKS, "aged out");
+}
+
 static void test_abilities(void) {
     OdRun r; OdMeta m; int level, i, a, kinds[4] = { 0, 0, 0, 0 }, pts;
     od_meta_init(&m);
@@ -315,7 +334,7 @@ static void test_no_unlocks(void) {
 
 int main(void) {
     unsigned s; int hist[40] = {0}, i;
-    test_util(); test_targets(); test_shop_rules(); test_scoring(); test_cards(); test_mods(); test_abilities(); test_no_unlocks();
+    test_util(); test_targets(); test_shop_rules(); test_scoring(); test_cards(); test_mods(); test_abilities(); test_history(); test_no_unlocks();
     for (s = 1; s <= 400; s++) { int a = sim_run(s * 2654435761u, 2 + (int) (s % 6) * 2, 0); hist[a < 39 ? a : 39]++; }
     printf("ante reached histogram:"); for (i = 1; i < 40; i++) if (hist[i]) printf(" %d:%d", i, hist[i]); printf("\n");
     sim_run(1, 6, 1); sim_run(2, 10, 1);

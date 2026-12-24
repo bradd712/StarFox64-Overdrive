@@ -26,6 +26,11 @@
 /* Game ticks per second the scoring timers are tuned for (SF64 logic runs at 30 Hz). */
 #define OD_TICKS_PER_SEC 30
 
+/* Combo action history (HUD): newest first, at most OD_HIST entries. */
+#define OD_HIST 5
+#define OD_HIST_FADE_TICKS 180
+enum { OD_H_KILL = 1, OD_H_FORMATION, OD_H_TRIPLE, OD_H_BOMB, OD_H_SKILL, OD_H_ABILITY };
+
 
 typedef enum {
     OD_RARITY_COMMON,
@@ -285,6 +290,12 @@ typedef struct {
     int abRollLeft;  /* High Roller: kills left */
     int abRollMult;  /* x100: 200 or 50 */
     int abPerfect;   /* Perfect Run: ticks without damage */
+
+    int histCount;
+    int histKind[OD_HIST];
+    int histPts[OD_HIST];
+    int histN[OD_HIST]; /* how many events were merged into the entry */
+    int histAge[OD_HIST];
 } OdLive;
 
 /* Cash-out breakdown shown after a cleared blind. */
@@ -393,6 +404,7 @@ int od_has_mod(const OdRun* r, int id);
 int od_free_mod_slot(const OdRun* r);
 int od_sell_mod(OdRun* r, int slot);
 int od_sell_active(OdRun* r);
+int od_combo_timer_pct(const OdRun* r); /* 0-100, how much of the combo window is left */
 int od_activate_ability(OdRun* r);        /* returns the ability id if it fired, else 0 */
 int od_ability_ready(const OdRun* r);     /* 1 = can be fired now */
 int od_ability_seconds_left(const OdRun* r); /* shown on the HUD: effect time, or cooldown */

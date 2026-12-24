@@ -1,0 +1,94 @@
+From 65b14a9bd920b7f31f738fb19f8e5c26a27f8626 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 21:04:05 -0500
+Subject: [PATCH] In-world ability effects: activation/expiry rings, orbiting
+ sparks, wing smoke trails
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_011PXLexVQRprumUC2YFEcpP
+---
+ src/overdrive/od_game.c | 61 +++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 61 insertions(+)
+
+diff --git a/src/overdrive/od_game.c b/src/overdrive/od_game.c
+index 68afc0b..09433a6 100644
+--- a/src/overdrive/od_game.c
++++ b/src/overdrive/od_game.c
+@@ -56,6 +56,66 @@ static Actor* sPrevHelpActor; /* wingman rescue detection (Road to Venom) */
+ static u16 sPrevHold;
+ static int sInputLock;
+ static int sPrevDUp; /* D-Pad Up edge detection for the Active Ability */
++
++/* ---- in-world effects for Active Abilities ----
++ * These only call the game's own effect spawners (Effect_Sparkle_Spawn / Effect_FireSmoke1_SpawnMoving). Both are
++ * no-ops when the effect pool is full, nothing here keeps pointers, and the per-tick spawn count is capped, so the
++ * effect pool cannot be exhausted or leaked by this code. */
++extern void Effect_Sparkle_Spawn(f32 xPos, f32 yPos, f32 zPos, f32 scale2);
++extern void Effect_FireSmoke1_SpawnMoving(f32 xPos, f32 yPos, f32 zPos, f32 xVel, f32 yVel, f32 zVel, f32 scale2);
++
++static const f32 sRingX[8] = { 1.0f, 0.707f, 0.0f, -0.707f, -1.0f, -0.707f, 0.0f, 0.707f };
++static const f32 sRingY[8] = { 0.0f, 0.707f, 1.0f, 0.707f, 0.0f, -0.707f, -1.0f, -0.707f };
++static int sVfxPrevLeft, sVfxPrevActive, sVfxPrevCd, sVfxPhase;
++
++static void vfx_ring(const Player* pl, f32 radius, f32 scale, int smoke) {
++    int i;
++    for (i = 0; i < 8; i++) {
++        f32 x = pl->pos.x + sRingX[i] * radius;
++        f32 y = pl->pos.y + sRingY[i] * radius;
++        Effect_Sparkle_Spawn(x, y, pl->pos.z, scale);
++        if (smoke) {
++            Effect_FireSmoke1_SpawnMoving(pl->pos.x, pl->pos.y, pl->pos.z, sRingX[i] * 12.0f, sRingY[i] * 12.0f, 0.0f, 2.0f);
++        }
++    }
++}
++
++static void od_vfx_tick(const Player* pl) {
++    const OdRun* r = &gOdRun;
++    int left = r->live.abLeft;
++    int cd = r->live.abCooldown;
++    int fired;
++    int ended;
++
++    if (!r->active || r->active != sVfxPrevActive) {
++        sVfxPrevActive = r->active;
++        sVfxPrevLeft = left;
++        sVfxPrevCd = cd;
++        return;
++    }
++    fired = (left > 0 && sVfxPrevLeft <= 0) || (cd > 0 && sVfxPrevCd <= 0 && left <= 0);
++    ended = left <= 0 && sVfxPrevLeft > 0;
++    sVfxPrevLeft = left;
++    sVfxPrevCd = cd;
++
++    if (fired) {
++        vfx_ring(pl, 140.0f, 5.0f, 1);   /* activation: expanding ring of sparks and smoke */
++        vfx_ring(pl, 70.0f, 4.0f, 0);
++    } else if (ended) {
++        vfx_ring(pl, 100.0f, 3.0f, 0);   /* expiry: a smaller ring */
++    } else if (left > 0) {
++        /* while active: one orbiting spark every 3rd tick, a glow around the Arwing; trail from the wings */
++        sVfxPhase++;
++        if ((sVfxPhase % 3) == 0) {
++            int k = (sVfxPhase / 3) & 7;
++            Effect_Sparkle_Spawn(pl->pos.x + sRingX[k] * 90.0f, pl->pos.y + sRingY[k] * 90.0f, pl->pos.z, 3.0f);
++        }
++        if ((sVfxPhase % 6) == 0) {
++            Effect_FireSmoke1_SpawnMoving(pl->pos.x - 60.0f, pl->pos.y, pl->pos.z + 40.0f, 0.0f, 0.0f, 8.0f, 1.5f);
++            Effect_FireSmoke1_SpawnMoving(pl->pos.x + 60.0f, pl->pos.y, pl->pos.z + 40.0f, 0.0f, 0.0f, 8.0f, 1.5f);
++        }
++    }
++}
+ static int sActionLock; /* frames during which further UI actions are discarded */
+ 
+ /* ---- action mailbox (UI callbacks -> game thread) ---- */
+@@ -458,6 +518,7 @@ RECOMP_HOOK_RETURN("Game_Update") void od_on_game_update_post(void) {
+     }
+ 
+     od_event_tick(&gOdRun);
++    od_vfx_tick(pl);
+ 
+     /* Active Ability: D-Pad Up (not used by the stage controls) */
+     {
+-- 
+2.43.0
+

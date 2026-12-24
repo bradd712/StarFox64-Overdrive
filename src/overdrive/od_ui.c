@@ -33,8 +33,14 @@ static int sHudVisible = 0;
 
 /* HUD labels */
 static RecompuiResource sHudBlind, sHudScore, sHudMath, sHudCombo, sHudCredits;
-static int sHudSig[10];
+#define HUD_SIG 16
+static int sHudSig[HUD_SIG];
 static RecompuiResource sHudAbility;
+static RecompuiResource sHudTrack, sHudFill, sHudHistPanel, sHudHist[OD_HIST], sHudToast, sHudToastTxt, sHudFrame;
+static int sHudFrameCtr;
+static int sToastLeft; /* ticks the toast stays up */
+static int sPrevAbLeft, sPrevAbCd, sPrevActive;
+static char sToastText[128];
 
 /* ---- button callbacks ---- */
 
@@ -875,9 +881,14 @@ void od_ui_hud_show(int show) {
     }
     if (show) {
         int i;
-        for (i = 0; i < 10; i++) {
+        for (i = 0; i < HUD_SIG; i++) {
             sHudSig[i] = -1;
         }
+        sToastLeft = 0;
+        sPrevAbLeft = 0;
+        sPrevAbCd = 0;
+        sPrevActive = 0;
+        sHudFrameCtr = 0;
         recompui_show_context(sHudCtx);
     } else {
         recompui_hide_context(sHudCtx);
@@ -885,17 +896,65 @@ void od_ui_hud_show(int show) {
     sHudVisible = show;
 }
 
+static const char* hist_label(int kind) {
+    switch (kind) {
+        case OD_H_KILL: return "KILL";
+        case OD_H_FORMATION: return "FORMATION";
+        case OD_H_TRIPLE: return "TRIPLE KILL";
+        case OD_H_BOMB: return "BOMB";
+        case OD_H_SKILL: return "SKILL";
+        case OD_H_ABILITY: return "ABILITY";
+        default: return "";
+    }
+}
+
+/* The HUD runs at most every other game tick, only rewrites labels whose inputs changed, and only opens the UI
+ * context when something did. Everything it shows is read from the run state, nothing accumulates. */
 void od_ui_hud_update(void) {
     const OdRun* r = &gOdRun;
-    int sig[10];
+    int sig[HUD_SIG];
     char b[BUF];
     char t[BUF];
     int i;
     int changed = 0;
+    int pct;
+    int abOn;
     static const char* const kinds[3] = { "SMALL BLIND", "BIG BLIND", "BOSS BLIND" };
 
     if (!sHudVisible || sHudCtx == RECOMPUI_NULL_CONTEXT) {
         return;
+    }
+    sHudFrameCtr++;
+    if ((sHudFrameCtr & 1) != 0) {
+        return;
+    }
+
+    /* ability toast: edges of the ability state */
+    abOn = r->active && r->live.abLeft > 0;
+    if (r->active && r->active == sPrevActive) {
+        const char* nm = od_ability_def(r->active)->name;
+        if ((r->live.abLeft > 0 && sPrevAbLeft <= 0) || (r->live.abCooldown > 0 && sPrevAbCd <= 0 && r->live.abLeft <= 0)) {
+            sToastText[0] = 0;
+            od_cat(sToastText, BUF, nm);
+            od_cat(sToastText, BUF, "  ACTIVATED");
+            sToastLeft = 45;
+        } else if (r->live.abLeft <= 0 && sPrevAbLeft > 0) {
+            sToastText[0] = 0;
+            od_cat(sToastText, BUF, nm);
+            od_cat(sToastText, BUF, "  ENDED");
+            sToastLeft = 30;
+        }
+    }
+    sPrevActive = r->active;
+    sPrevAbLeft = r->live.abLeft;
+    sPrevAbCd = r->live.abCooldown;
+    if (sToastLeft > 0) {
+        sToastLeft--;
+    }
+
+    pct = od_combo_timer_pct(r);
+    if (r->live.combo <= 0) {
+        pct = 0;
     }
     sig[0] = r->live.score;
     sig[1] = od_hud_chips(r);
@@ -907,7 +966,13 @@ void od_ui_hud_update(void) {
     sig[7] = r->ante;
     sig[8] = r->active;
     sig[9] = r->active ? (od_ability_ready(r) ? 1000 : od_ability_seconds_left(r) + (r->live.abLeft > 0 ? 500 : 0)) : 0;
-    for (i = 0; i < 10; i++) {
+    sig[10] = pct / 4;
+    sig[11] = r->live.histCount;
+    sig[12] = r->live.histCount > 0 ? r->live.histPts[0] + r->live.histN[0] * 7 + r->live.histKind[0] : 0;
+    sig[13] = r->live.histCount > 0 ? r->live.histAge[r->live.histCount - 1] / 20 + r->live.histAge[0] / 20 : 0;
+    sig[14] = sToastLeft > 0 ? 1 : 0;
+    sig[15] = abOn;
+    for (i = 0; i < HUD_SIG; i++) {
         if (sig[i] != sHudSig[i]) {
             changed = 1;
         }
@@ -970,12 +1035,51 @@ void od_ui_hud_update(void) {
     recompui_set_text(sHudAbility, t);
     recompui_set_color(sHudAbility, r->active && od_ability_ready(r) ? &COL_GREEN : &COL_DIM);
 
+    /* combo timer bar: drains with the real combo window, green -> gold -> red */
+    recompui_set_width(sHudFill, (float)pct, UNIT_PERCENT);
+    recompui_set_background_color(sHudFill, pct > 50 ? &COL_GREEN : (pct > 25 ? &COL_GOLD : &COL_RED));
+    recompui_set_opacity(sHudTrack, r->live.combo > 0 ? 1.0f : 0.35f);
+
+    /* combo action history: newest first, older entries fade, all cleared when the combo breaks */
+    for (i = 0; i < OD_HIST; i++) {
+        if (i < r->live.histCount) {
+            float a = 1.0f - (float)r->live.histAge[i] / (float)OD_HIST_FADE_TICKS;
+            if (a < 0.25f) {
+                a = 0.25f;
+            }
+            t[0] = 0;
+            od_cat(t, BUF, hist_label(r->live.histKind[i]));
+            if (r->live.histN[i] > 1) {
+                od_cat(t, BUF, " x");
+                od_cat_int(t, BUF, r->live.histN[i]);
+            }
+            od_cat(t, BUF, "  +");
+            num(b, r->live.histPts[i]);
+            od_cat(t, BUF, b);
+            recompui_set_text(sHudHist[i], t);
+            recompui_set_opacity(sHudHist[i], a);
+        } else {
+            recompui_set_text(sHudHist[i], "");
+            recompui_set_opacity(sHudHist[i], 0.0f);
+        }
+    }
+
+    /* ability toast and active-state frame */
+    if (sToastLeft > 0) {
+        recompui_set_text(sHudToastTxt, sToastText);
+        recompui_set_opacity(sHudToast, sToastLeft > 12 ? 1.0f : (float)sToastLeft / 12.0f);
+    } else {
+        recompui_set_opacity(sHudToast, 0.0f);
+    }
+    recompui_set_opacity(sHudFrame, abOn ? 0.55f : 0.0f);
+
     recompui_close_context(sHudCtx);
 }
 
 void od_ui_init(void) {
     RecompuiResource root;
     RecompuiResource panel;
+    int i;
 
     /* Menu context: opaque, full screen. */
     sMenuCtx = recompui_create_context();
@@ -1011,6 +1115,37 @@ void od_ui_init(void) {
     sHudCombo = text(sHudCtx, panel, "", 14, &COL_TEXT);
     sHudCredits = text(sHudCtx, panel, "", 14, &COL_GOLD);
     sHudAbility = text(sHudCtx, panel, "", 13, &COL_DIM);
+    sHudTrack = box(sHudCtx, panel, 0, &COL_LINE, 3, 0, 0);
+    size(sHudTrack, 220, 8);
+    sHudFill = box(sHudCtx, sHudTrack, 0, &COL_GREEN, 3, 0, 0);
+    recompui_set_width(sHudFill, 0.0f, UNIT_PERCENT);
+    recompui_set_height(sHudFill, 100.0f, UNIT_PERCENT);
+
+    sHudHistPanel = box(sHudCtx, root, 0, &COL_CLEAR, 0, 6, 3);
+    recompui_set_position(sHudHistPanel, POSITION_ABSOLUTE);
+    recompui_set_right(sHudHistPanel, PX(24), UNIT_DP);
+    recompui_set_top(sHudHistPanel, PX(200), UNIT_DP);
+    for (i = 0; i < OD_HIST; i++) {
+        sHudHist[i] = text(sHudCtx, sHudHistPanel, "", 16, &COL_CYAN);
+        recompui_set_opacity(sHudHist[i], 0.0f);
+    }
+
+    sHudToast = box(sHudCtx, root, 0, &COL_HUD, 8, 10, 0);
+    recompui_set_position(sHudToast, POSITION_ABSOLUTE);
+    recompui_set_top(sHudToast, PX(70), UNIT_DP);
+    recompui_set_left(sHudToast, 38.0f, UNIT_PERCENT);
+    outline(sHudToast, &COL_GOLD, 2);
+    sHudToastTxt = text(sHudCtx, sHudToast, "", 22, &COL_GOLD);
+    recompui_set_opacity(sHudToast, 0.0f);
+
+    sHudFrame = box(sHudCtx, root, 0, &COL_CLEAR, 0, 0, 0);
+    recompui_set_position(sHudFrame, POSITION_ABSOLUTE);
+    recompui_set_left(sHudFrame, 0.0f, UNIT_DP);
+    recompui_set_top(sHudFrame, 0.0f, UNIT_DP);
+    recompui_set_width(sHudFrame, 100.0f, UNIT_PERCENT);
+    recompui_set_height(sHudFrame, 100.0f, UNIT_PERCENT);
+    outline(sHudFrame, &COL_CYAN, 6);
+    recompui_set_opacity(sHudFrame, 0.0f);
     recompui_close_context(sHudCtx);
     recompui_set_context_captures_input(sHudCtx, 0);
     recompui_set_context_captures_mouse(sHudCtx, 0);
