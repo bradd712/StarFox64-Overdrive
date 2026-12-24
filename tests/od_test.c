@@ -401,6 +401,15 @@ static void test_all_abilities(void) {
         r.active = OD_AB_CHRONO_REWIND; r.live.abLeft = 0; r.live.abCooldown = 0; r.live.shieldPct = 20;
         r.live.shieldHist[3] = 90; r.live.healReq = 0; od_activate_ability(&r);
         CHECK(r.live.healReq > 150, "chrono rewind heals back toward the best recent shield %d", r.live.healReq);
+        r.active = OD_AB_DEAD_EYE; r.live.abLeft = 0; r.live.abCooldown = 0; od_activate_ability(&r);
+        a = r.live.score; od_marked_kill(&r);
+        CHECK(r.live.score > a, "a Dead Eye mark pays when its target dies");
+        r.active = OD_AB_BOUNTY_HUNTER; r.live.abLeft = 0; r.live.abCooldown = 0; od_activate_ability(&r);
+        r.live.abWorld = 1;
+        a = r.live.score; od_event_kills(&r, 1); b = r.live.score - a;
+        r.live.abMark = 1; a = r.live.score; od_marked_kill(&r);
+        CHECK(r.live.score > a && b > 0, "a world-marked bounty pays on the marked kill, not on any kill");
+        r.live.abWorld = 0;
         r.active = OD_AB_NOVA_BURST; r.live.abLeft = 0; r.live.abCooldown = 0; a = r.live.score; od_activate_ability(&r);
         for (b = 0; b < 4 * OD_TICKS_PER_SEC + 2; b++) od_event_tick(&r);
         CHECK(r.live.score > a, "nova burst pays when the charge ends");

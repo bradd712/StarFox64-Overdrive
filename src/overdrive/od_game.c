@@ -9,6 +9,7 @@
 #include "bgm.h"
 
 #include "od_game.h"
+#include "od_world.h"
 
 /*
  * Game glue for Star Fox 64: Overdrive.
@@ -204,6 +205,7 @@ static void begin_stage(int level) {
     sAwaitStart = 1;
     sNeedLoadout = 1;
     sPrevHelpActor = NULL;
+    od_world_reset();
     sSeenActive = 0;
     sSawDown = 0;
     sSawIntro = 0;
@@ -602,6 +604,7 @@ RECOMP_HOOK_RETURN("Game_Update") void od_on_game_update_post(void) {
     if (dHit > 0) {
         od_event_kills(&gOdRun, dHit);
     }
+    od_world_tick(pl, dHit > 0 ? dHit : 0);
 
     bombs = gBombCount[0];
     if (bombs < sLastBombs) {

@@ -311,6 +311,7 @@ typedef struct {
     int abCharges;
     int abMark;      /* Bounty Hunter / Target Designation: next kill pays x3 */
     int killsSinceHijack;
+    int abWorld;     /* the game marked a real enemy: the x3 mark belongs to it, not to the next kill */
     int abAccum;     /* Dead Eye: points earned while it was marking */
     int abAbsorb;    /* Peppy: hits left to intercept */
     int abCharge;    /* Energy Absorption: stored hits */
@@ -444,7 +445,8 @@ int od_combo_timer_pct(const OdRun* r); /* 0-100, how much of the combo window i
 void od_debug_set(OdRun* r, int on);
 int od_debug_give(OdRun* r, int kind, int id);
 int od_debug_remove(OdRun* r, int kind, int index);
-int od_activate_ability(OdRun* r);        /* returns the ability id if it fired, else 0 */
+int od_activate_ability(OdRun* r);
+void od_marked_kill(OdRun* r); /* a marked enemy (Dead Eye / Bounty Hunter) was destroyed: pays the ability's bonus */        /* returns the ability id if it fired, else 0 */
 int od_ability_ready(const OdRun* r);     /* 1 = can be fired now */
 int od_ability_seconds_left(const OdRun* r); /* shown on the HUD: effect time, or cooldown */
 

@@ -305,13 +305,13 @@ typedef struct {
 } OdAbFx;
 
 static const OdAbFx sAbFx[] = {
-    { OD_AB_TRUE_LASER, 60, 50, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
+    { OD_AB_TRUE_LASER, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
     { OD_AB_CLUSTER_BOMB, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0 },
-    { OD_AB_TESLA_CANNON, 0, 50, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
-    { OD_AB_ORBITAL_STRIKE, 0, 0, 0, 0, 0, 6, 0, 0, 0, 0, 0, 0, 0 },
-    { OD_AB_RAILGUN, 0, 0, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0 },
-    { OD_AB_SWARM_MISSILES, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0 },
-    { OD_AB_DEAD_EYE, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1 },
+    { OD_AB_TESLA_CANNON, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
+    { OD_AB_ORBITAL_STRIKE, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
+    { OD_AB_RAILGUN, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
+    { OD_AB_SWARM_MISSILES, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
+    { OD_AB_DEAD_EYE, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
     { OD_AB_TIME_BREAK, 0, 0, 0, 0, 0, 0, 0, 0, 1, 50, 0, 0, 0 },
     { OD_AB_GHOST_PROTOCOL, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
     { OD_AB_GRAVITY_WELL, 30, 30, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
@@ -328,6 +328,8 @@ static const OdAbFx sAbFx[] = {
     { OD_AB_WARP_STEP, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
     { OD_AB_HIJACK_PROTOCOL, 0, 100, 0, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0 },
 };
+
+static void ab_pay(OdRun* r, int kills);
 
 static const OdAbFx* ab_fx(const OdRun* r) {
     unsigned int i;
@@ -638,7 +640,7 @@ void od_event_kills(OdRun* r, int n) {
             int pts = points_for(chips, calc_mult(r, extra));
             r->live.evChips = chips;
             r->live.evMult = calc_mult(r, extra);
-            if (rp == 0 && r->active == OD_AB_BOUNTY_HUNTER && r->live.abMark) {
+            if (rp == 0 && r->active == OD_AB_BOUNTY_HUNTER && r->live.abMark && !r->live.abWorld) {
                 r->live.abMark = 0;
                 pts = clamp_i(pts, 0, OD_MAX_SCORE / 3) * 3;
             }
@@ -1738,4 +1740,17 @@ int od_run_validate(OdRun* r) {
         }
     }
     return fixed;
+}
+
+/* A marked enemy was destroyed in the game world. Dead Eye pays 3 kills' worth per mark, Bounty Hunter pays 5. */
+void od_marked_kill(OdRun* r) {
+    if (r->phase != OD_PHASE_STAGE) {
+        return;
+    }
+    if (r->active == OD_AB_DEAD_EYE) {
+        ab_pay(r, 3);
+    } else if (r->active == OD_AB_BOUNTY_HUNTER) {
+        ab_pay(r, 5);
+        r->live.abMark = 0;
+    }
 }

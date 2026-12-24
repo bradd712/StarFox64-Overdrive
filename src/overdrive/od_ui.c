@@ -37,7 +37,8 @@ static RecompuiResource sHudBlind, sHudScore, sHudMath, sHudCombo, sHudCredits;
 static int sHudSig[HUD_SIG];
 static RecompuiResource sHudAbility;
 static RecompuiResource sHudTrack, sHudFill, sHudHist[OD_HIST], sHudToast, sHudToastTxt, sHudFrame;
-static RecompuiResource sHudSmash, sHudRemain, sHudBrk[3];
+#define HIST_ROWS 3
+static RecompuiResource sHudSmash, sHudRemain, sHudBrk[1];
 static int sLastKind, sLastN, sLastValid;
 static int sHudFrameCtr;
 static int sPrevCombo, sPulse, sShake, sSmashLeft, sSmashChips, sSmashMult, sSmashPts, sPrevEvSig;
@@ -1194,75 +1195,58 @@ void od_ui_hud_update(void) {
 
     t[0] = 0;
     if (r->live.combo > 0) {
-        int sz = 26 + (r->live.combo / 4 > 14 ? 14 : r->live.combo / 4) + sPulse * 3;
+        int sz = 22 + (r->live.combo / 5 > 10 ? 10 : r->live.combo / 5) + sPulse * 2;
         od_cat(t, BUF, "COMBO ");
         od_cat_int(t, BUF, r->live.combo);
         recompui_set_font_size(sHudCombo, PX((float) sz), UNIT_DP);
         recompui_set_color(sHudCombo, r->live.combo >= 50 ? &COL_RED : (r->live.combo >= 25 ? &COL_GOLD : (r->live.combo >= 10 ? &COL_CYAN : &COL_TEXT)));
     } else {
         od_cat(t, BUF, "NO COMBO");
-        recompui_set_font_size(sHudCombo, PX(18.0f), UNIT_DP);
+        recompui_set_font_size(sHudCombo, PX(16.0f), UNIT_DP);
         recompui_set_color(sHudCombo, &COL_DIM);
     }
     recompui_set_text(sHudCombo, t);
     recompui_set_margin_left(sHudCombo, PX((float) (sShake > 0 ? ((sShake & 1) ? sShake : -sShake) : 0)), UNIT_DP);
 
-    /* B: last action breakdown. chips x mult come together (large), then the result lands and stays until the next action */
+    /* last action: source, chips x mult, base and bonus on one line; the result lands below and stays until the next action */
     if (sLastValid) {
         int base = (sSmashChips < 20000 && sSmashMult < 100000) ? sSmashChips * sSmashMult / 100 : -1;
         int bonus = (base >= 0 && sLastN == 1) ? sSmashPts - base : 0;
         t[0] = 0;
         od_cat(t, BUF, hist_label(sLastKind));
         if (sLastN > 1) {
-            od_cat(t, BUF, "  x");
+            od_cat(t, BUF, " x");
             od_cat_int(t, BUF, sLastN);
+        }
+        od_cat(t, BUF, "  ");
+        od_cat_int(t, BUF, sSmashChips);
+        od_cat(t, BUF, " x ");
+        od_cat_fixed2(t, BUF, sSmashMult);
+        if (bonus > 0) {
+            od_cat(t, BUF, " +");
+            num(b, bonus);
+            od_cat(t, BUF, b);
         }
         recompui_set_text(sHudBrk[0], t);
         recompui_set_color(sHudBrk[0], hist_color(sLastKind));
-        t[0] = 0;
-        od_cat_int(t, BUF, sSmashChips);
-        od_cat(t, BUF, " chips  x  ");
-        od_cat_fixed2(t, BUF, sSmashMult);
-        od_cat(t, BUF, " mult");
-        recompui_set_text(sHudBrk[1], t);
-        t[0] = 0;
-        if (base >= 0 && sLastN == 1) {
-            od_cat(t, BUF, "= ");
-            num(b, base);
-            od_cat(t, BUF, b);
-            od_cat(t, BUF, " base");
-            if (bonus > 0) {
-                od_cat(t, BUF, "   + ");
-                num(b, bonus);
-                od_cat(t, BUF, b);
-                od_cat(t, BUF, " bonus");
-            }
-        } else if (sLastN > 1) {
-            od_cat(t, BUF, "merged hits, last ");
-            od_cat_int(t, BUF, sSmashChips);
-            od_cat(t, BUF, " chips");
-        }
-        recompui_set_text(sHudBrk[2], t);
         t[0] = 0;
         if (sSmashLeft > 14) {
             od_cat_int(t, BUF, sSmashChips);
             od_cat(t, BUF, "  x  ");
             od_cat_fixed2(t, BUF, sSmashMult);
-            recompui_set_font_size(sHudSmash, PX(20.0f + (float) (sSmashLeft - 14) * 0.5f), UNIT_DP);
+            recompui_set_font_size(sHudSmash, PX(16.0f + (float) (sSmashLeft - 14) * 0.4f), UNIT_DP);
             recompui_set_color(sHudSmash, &COL_TEXT);
         } else {
             od_cat(t, BUF, "+");
             num(b, sSmashPts);
             od_cat(t, BUF, b);
             od_cat(t, BUF, " POINTS");
-            recompui_set_font_size(sHudSmash, PX(22.0f), UNIT_DP);
+            recompui_set_font_size(sHudSmash, PX(18.0f), UNIT_DP);
             recompui_set_color(sHudSmash, &COL_GOLD);
         }
         recompui_set_text(sHudSmash, t);
     } else {
         recompui_set_text(sHudBrk[0], "no action yet");
-        recompui_set_text(sHudBrk[1], "");
-        recompui_set_text(sHudBrk[2], "");
         recompui_set_text(sHudSmash, "");
     }
 
@@ -1298,22 +1282,24 @@ void od_ui_hud_update(void) {
     recompui_set_opacity(sHudTrack, r->live.combo > 0 ? 1.0f : 0.35f);
 
     /* combo action history: newest first, older entries fade, all cleared when the combo breaks */
-    for (i = 0; i < OD_HIST; i++) {
-        if (i < r->live.histCount) {
-            float a = 1.0f - (float)r->live.histAge[i] / (float)OD_HIST_FADE_TICKS;
+    /* the newest entry is the last action shown above, so the rows list the ones before it */
+    for (i = 0; i < HIST_ROWS; i++) {
+        int hx = i + 1;
+        if (hx < r->live.histCount) {
+            float a = 1.0f - (float)r->live.histAge[hx] / (float)OD_HIST_FADE_TICKS;
             if (a < 0.25f) {
                 a = 0.25f;
             }
             t[0] = 0;
-            od_cat(t, BUF, hist_label(r->live.histKind[i]));
-            if (r->live.histN[i] > 1) {
+            od_cat(t, BUF, hist_label(r->live.histKind[hx]));
+            if (r->live.histN[hx] > 1) {
                 od_cat(t, BUF, " x");
-                od_cat_int(t, BUF, r->live.histN[i]);
+                od_cat_int(t, BUF, r->live.histN[hx]);
             }
             od_cat(t, BUF, "   +");
-            num(b, r->live.histPts[i]);
+            num(b, r->live.histPts[hx]);
             od_cat(t, BUF, b);
-            recompui_set_color(sHudHist[i], hist_color(r->live.histKind[i]));
+            recompui_set_color(sHudHist[i], hist_color(r->live.histKind[hx]));
             recompui_set_text(sHudHist[i], t);
             recompui_set_opacity(sHudHist[i], a);
         } else {
@@ -1336,7 +1322,7 @@ void od_ui_hud_update(void) {
 
 void od_ui_init(void) {
     RecompuiResource root;
-    RecompuiResource panel, panelA, panelB, col;
+    RecompuiResource panel, panelA, col;
     int i;
 
     /* Menu context: opaque, full screen. */
@@ -1369,34 +1355,27 @@ void od_ui_init(void) {
     recompui_set_left(col, PX(24), UNIT_DP);
     recompui_set_bottom(col, PX(24), UNIT_DP);
 
-    panelA = box(sHudCtx, col, 0, &COL_HUD, 8, 8, 1);
-    size(panelA, 310, -1);
+    /* one combined box: current combo + timer, the last action with its math, and the recent actions */
+    panelA = box(sHudCtx, col, 0, &COL_HUD, 8, 6, 1);
+    size(panelA, 280, -1);
     outline(panelA, &COL_LINE, 1);
-    text(sHudCtx, panelA, "LIVE COMBO", 11, &COL_DIM);
-    sHudCombo = text(sHudCtx, panelA, "", 26, &COL_TEXT);
+    sHudCombo = text(sHudCtx, panelA, "", 22, &COL_TEXT);
     sHudTrack = box(sHudCtx, panelA, 0, &COL_LINE, 3, 0, 0);
-    size(sHudTrack, 220, 8);
+    size(sHudTrack, 200, 6);
     sHudFill = box(sHudCtx, sHudTrack, 0, &COL_GREEN, 3, 0, 0);
     recompui_set_width(sHudFill, 0.0f, UNIT_PERCENT);
     recompui_set_height(sHudFill, 100.0f, UNIT_PERCENT);
-    for (i = 0; i < OD_HIST; i++) {
-        sHudHist[i] = text(sHudCtx, panelA, "", 14, &COL_CYAN);
-        recompui_set_height(sHudHist[i], PX(18), UNIT_DP);
+    sHudBrk[0] = text(sHudCtx, panelA, "", 13, &COL_TEXT);
+    recompui_set_height(sHudBrk[0], PX(17), UNIT_DP);
+    sHudSmash = text(sHudCtx, panelA, "", 18, &COL_GOLD);
+    for (i = 0; i < HIST_ROWS; i++) {
+        sHudHist[i] = text(sHudCtx, panelA, "", 12, &COL_CYAN);
+        recompui_set_height(sHudHist[i], PX(15), UNIT_DP);
         recompui_set_opacity(sHudHist[i], 0.0f);
     }
 
-    panelB = box(sHudCtx, col, 0, &COL_HUD, 8, 8, 1);
-    size(panelB, 310, -1);
-    outline(panelB, &COL_LINE, 1);
-    text(sHudCtx, panelB, "LAST ACTION", 11, &COL_DIM);
-    for (i = 0; i < 3; i++) {
-        sHudBrk[i] = text(sHudCtx, panelB, "", 14, &COL_TEXT);
-        recompui_set_height(sHudBrk[i], PX(18), UNIT_DP);
-    }
-    sHudSmash = text(sHudCtx, panelB, "", 22, &COL_GOLD);
-
     panel = box(sHudCtx, col, 0, &COL_HUD, 8, 8, 2);
-    size(panel, 310, -1);
+    size(panel, 280, -1);
     outline(panel, &COL_LINE, 1);
     sHudBlind = text(sHudCtx, panel, "", 12, &COL_DIM);
     sHudScore = text(sHudCtx, panel, "", 20, &COL_CYAN);
