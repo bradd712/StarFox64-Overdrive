@@ -33,7 +33,7 @@ static int sHudVisible = 0;
 
 /* HUD labels */
 static RecompuiResource sHudBlind, sHudScore, sHudMath, sHudCombo, sHudCredits;
-#define HUD_SIG 20
+#define HUD_SIG 21
 static int sHudSig[HUD_SIG];
 static RecompuiResource sHudAbility;
 static RecompuiResource sHudTrack, sHudFill, sHudHist[OD_HIST], sHudToast, sHudToastTxt, sHudFrame;
@@ -41,6 +41,13 @@ static RecompuiResource sHudTrack, sHudFill, sHudHist[OD_HIST], sHudToast, sHudT
 static RecompuiResource sHudSmash, sHudRemain, sHudBrk[1];
 static int sLastKind, sLastN, sLastValid;
 static int sHudFrameCtr;
+
+/* 2D screen effects: a full-screen colour pulse and two rings (outward burst / inward charge). All elements are
+ * created once at init and only restyled afterwards, never created or destroyed while playing. */
+static RecompuiResource sFxFlash, sFxRing[2];
+static int sFxFlashLeft, sFxFlashMax, sFxRingLeft[2], sFxRingMax[2], sFxRingIn[2];
+static RecompuiColor sFxFlashCol, sFxRingCol[2];
+static int sFxRingNext;
 static int sPrevCombo, sPulse, sShake, sSmashLeft, sSmashChips, sSmashMult, sSmashPts, sPrevEvSig;
 static int sToastLeft; /* ticks the toast stays up */
 static int sPrevAbLeft, sPrevAbCd, sPrevActive;
@@ -1051,6 +1058,76 @@ static const RecompuiColor* hist_color(int kind) {
 
 /* The HUD runs at most every other game tick, only rewrites labels whose inputs changed, and only opens the UI
  * context when something did. Everything it shows is read from the run state, nothing accumulates. */
+static RecompuiColor fx_col(int rgb) {
+    RecompuiColor c;
+    c.r = (unsigned char) ((rgb >> 16) & 255);
+    c.g = (unsigned char) ((rgb >> 8) & 255);
+    c.b = (unsigned char) (rgb & 255);
+    c.a = 255;
+    return c;
+}
+
+/* ticks are HUD updates (about 30 per second) */
+void od_ui_fx_flash(int rgb, int ticks) {
+    if (ticks < 1 || ticks > 60) {
+        return;
+    }
+    sFxFlashCol = fx_col(rgb);
+    sFxFlashLeft = sFxFlashMax = ticks;
+}
+
+void od_ui_fx_ring(int rgb, int ticks, int inward) {
+    int k;
+    if (ticks < 1 || ticks > 90) {
+        return;
+    }
+    k = sFxRingNext & 1;
+    sFxRingNext++;
+    sFxRingCol[k] = fx_col(rgb);
+    sFxRingLeft[k] = sFxRingMax[k] = ticks;
+    sFxRingIn[k] = inward != 0;
+}
+
+static void fx_step(void) {
+    int k;
+    if (sFxFlashLeft > 0) {
+        sFxFlashLeft--;
+    }
+    for (k = 0; k < 2; k++) {
+        if (sFxRingLeft[k] > 0) {
+            sFxRingLeft[k]--;
+        }
+    }
+}
+
+static void fx_apply(void) {
+    int k;
+    if (sFxFlashLeft > 0) {
+        float a = 0.45f * (float) sFxFlashLeft / (float) sFxFlashMax;
+        recompui_set_background_color(sFxFlash, &sFxFlashCol);
+        recompui_set_opacity(sFxFlash, a);
+    } else {
+        recompui_set_opacity(sFxFlash, 0.0f);
+    }
+    for (k = 0; k < 2; k++) {
+        if (sFxRingLeft[k] > 0) {
+            float u = 1.0f - (float) sFxRingLeft[k] / (float) sFxRingMax[k]; /* 0 -> 1 over the life */
+            float grow = sFxRingIn[k] ? 1.0f - u : u;
+            float d = 90.0f + grow * 900.0f;      /* diameter in design pixels */
+            float a = sFxRingIn[k] ? 0.25f + 0.65f * u : 0.9f * (1.0f - u);
+            recompui_set_border_color(sFxRing[k], &sFxRingCol[k]);
+            recompui_set_width(sFxRing[k], PX(d), UNIT_DP);
+            recompui_set_height(sFxRing[k], PX(d), UNIT_DP);
+            recompui_set_left(sFxRing[k], PX(640.0f - d * 0.5f), UNIT_DP);
+            recompui_set_top(sFxRing[k], PX(360.0f - d * 0.5f), UNIT_DP);
+            recompui_set_border_radius(sFxRing[k], PX(d * 0.5f), UNIT_DP);
+            recompui_set_opacity(sFxRing[k], a);
+        } else {
+            recompui_set_opacity(sFxRing[k], 0.0f);
+        }
+    }
+}
+
 void od_ui_hud_update(void) {
     const OdRun* r = &gOdRun;
     int sig[HUD_SIG];
@@ -1069,6 +1146,7 @@ void od_ui_hud_update(void) {
     if ((sHudFrameCtr & 1) != 0) {
         return;
     }
+    fx_step();
 
     /* ability toast: edges of the ability state */
     abOn = r->active && r->live.abLeft > 0;
@@ -1151,6 +1229,7 @@ void od_ui_hud_update(void) {
     sig[17] = sShake;
     sig[18] = sSmashLeft;
     sig[19] = r->live.histCount > 0 ? r->live.histMult[0] : 0;
+    sig[20] = sFxFlashLeft * 1000 + sFxRingLeft[0] * 37 + sFxRingLeft[1];
     for (i = 0; i < HUD_SIG; i++) {
         if (sig[i] != sHudSig[i]) {
             changed = 1;
@@ -1316,6 +1395,7 @@ void od_ui_hud_update(void) {
         recompui_set_opacity(sHudToast, 0.0f);
     }
     recompui_set_opacity(sHudFrame, abOn ? 0.55f : 0.0f);
+    fx_apply();
 
     recompui_close_context(sHudCtx);
 }
@@ -1400,6 +1480,22 @@ void od_ui_init(void) {
     recompui_set_height(sHudFrame, 100.0f, UNIT_PERCENT);
     outline(sHudFrame, &COL_CYAN, 6);
     recompui_set_opacity(sHudFrame, 0.0f);
+
+    sFxFlash = box(sHudCtx, root, 0, &COL_CLEAR, 0, 0, 0);
+    recompui_set_position(sFxFlash, POSITION_ABSOLUTE);
+    recompui_set_left(sFxFlash, 0.0f, UNIT_DP);
+    recompui_set_top(sFxFlash, 0.0f, UNIT_DP);
+    recompui_set_width(sFxFlash, 100.0f, UNIT_PERCENT);
+    recompui_set_height(sFxFlash, 100.0f, UNIT_PERCENT);
+    recompui_set_opacity(sFxFlash, 0.0f);
+    for (i = 0; i < 2; i++) {
+        sFxRing[i] = box(sHudCtx, root, 0, 0, 0, 0, 0);
+        recompui_set_position(sFxRing[i], POSITION_ABSOLUTE);
+        recompui_set_width(sFxRing[i], PX(100.0f), UNIT_DP);
+        recompui_set_height(sFxRing[i], PX(100.0f), UNIT_DP);
+        outline(sFxRing[i], &COL_CYAN, 7);
+        recompui_set_opacity(sFxRing[i], 0.0f);
+    }
     recompui_close_context(sHudCtx);
     recompui_set_context_captures_input(sHudCtx, 0);
     recompui_set_context_captures_mouse(sHudCtx, 0);

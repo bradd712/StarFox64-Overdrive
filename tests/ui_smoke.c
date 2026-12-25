@@ -38,7 +38,7 @@ int main(void) {
     od_run_start(&gOdRun, &gOdMeta, 5);
     od_select_blind(&gOdRun, &level);
     od_ui_hud_show(1);
-    for (i = 0; i < 600; i++) { if (i % 5 == 0) od_event_kills(&gOdRun, 1 + i % 3); od_event_tick(&gOdRun); od_ui_hud_update(); }
+    for (i = 0; i < 600; i++) { if (i % 5 == 0) od_event_kills(&gOdRun, 1 + i % 3); od_event_tick(&gOdRun); if (i % 50 == 0) { od_ui_fx_flash(0xFF4FC3, 16); od_ui_fx_ring(0x38D6FF, 60, i % 100 == 0); } od_ui_hud_update(); }
     od_ui_hud_show(0);
     od_debug_set(&gOdRun, 1);
     gOdRun.phase = OD_PHASE_SHOP;

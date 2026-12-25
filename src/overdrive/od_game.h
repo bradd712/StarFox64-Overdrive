@@ -51,6 +51,8 @@ void od_ui_nav(int dir);     /* controller: -1 previous / +1 next button */
 int od_ui_confirm(void);     /* controller: press the highlighted button, returns 1 if one was pressed */
 void od_ui_poll_hover(void); /* mouse hover -> highlight, called once per frame */
 void od_ui_hud_show(int show);
+void od_ui_fx_flash(int rgb, int ticks);            /* full-screen colour pulse (0xRRGGBB) */
+void od_ui_fx_ring(int rgb, int ticks, int inward); /* ring from the screen centre: outward burst or inward charge */
 void od_ui_hud_update(void);         /* refreshes HUD text if the numbers changed */
 
 #endif

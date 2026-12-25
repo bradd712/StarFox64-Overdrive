@@ -59,6 +59,73 @@ static void play_sfx(u32 id) {
     AUDIO_PLAY_SFX(id, sPl->sfxSource, 4);
 }
 
+/* ---- 2D screen effects (HUD layer): a colour pulse and rings, per ability ---- */
+
+#define COL_PINK 0xFF4FC3
+#define COL_CYANF 0x38D6FF
+#define COL_VIOLET 0x9B6BFF
+#define COL_ORANGE 0xFFA030
+#define COL_RED 0xFF4040
+#define COL_GOLDF 0xFFD040
+#define COL_WHITE 0xFFFFFF
+
+static void screen_fx(int active, int ending) {
+    if (recomp_get_config_u32("ability_vfx") != 0) {
+        return;
+    }
+    switch (active) {
+        case OD_AB_TRUE_LASER:
+            if (!ending) {
+                od_ui_fx_flash(COL_CYANF, 6);
+                od_ui_fx_ring(COL_CYANF, 14, 0);
+            }
+            break;
+        case OD_AB_RAILGUN:
+            if (!ending) {
+                od_ui_fx_ring(COL_ORANGE, 90, 1); /* charge: the ring tightens for the whole 3 s */
+            } else {
+                od_ui_fx_flash(COL_WHITE, 14);
+                od_ui_fx_ring(COL_ORANGE, 20, 0);
+            }
+            break;
+        case OD_AB_TESLA_CANNON:
+            if (!ending) {
+                od_ui_fx_flash(COL_VIOLET, 8);
+                od_ui_fx_ring(COL_VIOLET, 16, 0);
+            }
+            break;
+        case OD_AB_ORBITAL_STRIKE:
+            if (!ending) {
+                od_ui_fx_ring(COL_PINK, 60, 1); /* target lock closing in */
+            } else {
+                od_ui_fx_flash(COL_PINK, 16);
+                od_ui_fx_ring(COL_PINK, 26, 0);
+            }
+            break;
+        case OD_AB_SWARM_MISSILES:
+            if (!ending) {
+                od_ui_fx_flash(COL_ORANGE, 6);
+                od_ui_fx_ring(COL_ORANGE, 12, 0);
+            }
+            break;
+        case OD_AB_DEAD_EYE:
+            if (!ending) {
+                od_ui_fx_ring(COL_RED, 40, 1);
+            } else {
+                od_ui_fx_flash(COL_RED, 12);
+            }
+            break;
+        case OD_AB_BOUNTY_HUNTER:
+            if (!ending) {
+                od_ui_fx_flash(COL_GOLDF, 8);
+                od_ui_fx_ring(COL_GOLDF, 14, 0);
+            }
+            break;
+        default:
+            break;
+    }
+}
+
 /* ---- helpers ---- */
 
 static unsigned int rnd(void) {
@@ -712,6 +779,7 @@ void od_world_tick(Player* pl, int newKills) {
     make_ray(pl, &ray);
 
     if (started || ended) {
+        screen_fx(active, ended);
         recomp_printf("[Overdrive] world ability %d %s (stage %d)\n", active, started ? "start" : "end", (int) gCurrentLevel);
     }
     if (started) {
