@@ -60,6 +60,7 @@ int gOdDebugTab = -1;
 int gOdDebugPage;
 static int sKonamiIdx;
 static int sMenuFrame, sLastBuildFrame;
+static int sStateAge, sPrevGameState = -1; /* frames since the game state last changed */
 static int sPrevDUp; /* D-Pad Up edge detection for the Active Ability */
 
 /* ---- in-world effects for Active Abilities ----
@@ -334,6 +335,12 @@ RECOMP_HOOK("Game_Update") void od_on_game_update_pre(void) {
 
     /* One UI action per cooldown window, and none while the screen is (re)building: double clicks, a held button
      * and clicks on a screen that no longer exists are all dropped instead of being applied twice. */
+    if ((int) gGameState != sPrevGameState) {
+        sPrevGameState = (int) gGameState;
+        sStateAge = 0;
+    } else if (sStateAge < 1000000) {
+        sStateAge++;
+    }
     if (sActionLock > 0) {
         sActionLock--;
         sMailTail = sMailHead;
@@ -342,7 +349,11 @@ RECOMP_HOOK("Game_Update") void od_on_game_update_pre(void) {
         int act = sMailAct[t];
         int arg = sMailArg[t];
         sMailTail = sMailHead; /* the rest of the queue is duplicates */
-        if (!sUiDirty && wanted_screen() == sShownScreen && act != OD_ACT_NONE) {
+        /* A screen has to have been up for a moment, and the game must have settled after any state change (stage
+         * end -> map, map -> play), before presses count: pressing CONTINUE the instant it appears used to run the
+         * next phase while the game was still switching. */
+        if (!sUiDirty && wanted_screen() == sShownScreen && act != OD_ACT_NONE && sMenuFrame - sLastBuildFrame >= 20 &&
+            sStateAge >= 30) {
             apply_action(act, arg);
             if (od_run_validate(&gOdRun) != 0) {
                 recomp_printf("[Overdrive] repaired an invalid inventory state after action %d\n", act);
