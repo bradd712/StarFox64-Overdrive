@@ -54,6 +54,36 @@ int main(void) {
         }
     }
     od_ui_show_screen(OD_SCREEN_SHOP);
+    { /* whole runs: build the screen of every phase as it is reached, through boss blinds and several antes */
+        int run, step;
+        for (run = 0; run < 40; run++) {
+            OdMeta m; OdRun* r = &gOdRun; int lv;
+            od_meta_init(&m);
+            od_run_start(r, &m, 9000 + run);
+            for (step = 0; step < 60 && r->phase != OD_PHASE_RUN_OVER; step++) {
+                if (r->phase == OD_PHASE_BLIND_SELECT) {
+                    od_ui_show_screen(OD_SCREEN_BLIND);
+                    od_select_blind(r, &lv);
+                } else if (r->phase == OD_PHASE_STAGE) {
+                    r->credits += 300 * run;
+                    r->live.score = r->target[r->current] + (run % 3 ? 100 : -50);
+                    od_stage_end(r, &m, 1);
+                } else if (r->phase == OD_PHASE_CASHOUT) {
+                    od_ui_show_screen(OD_SCREEN_CASHOUT);
+                    od_cashout_continue(r);
+                } else if (r->phase == OD_PHASE_SHOP) {
+                    int b;
+                    od_ui_show_screen(OD_SCREEN_SHOP);
+                    for (b = 0; b < OD_SHOP_SIZE; b++) od_shop_buy(r, b);
+                    od_ui_show_screen(OD_SCREEN_SHOP);
+                    od_shop_reroll(r);
+                    od_ui_show_screen(OD_SCREEN_SHOP);
+                    od_shop_leave(r);
+                } else break;
+            }
+            od_ui_show_screen(OD_SCREEN_OVER);
+        }
+    }
     printf("ui smoke ok: %d calls, %d text sets, longest %d\n", g_calls, notes, longest);
     return 0;
 }

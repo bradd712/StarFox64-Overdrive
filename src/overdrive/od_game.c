@@ -353,7 +353,7 @@ RECOMP_HOOK("Game_Update") void od_on_game_update_pre(void) {
          * end -> map, map -> play), before presses count: pressing CONTINUE the instant it appears used to run the
          * next phase while the game was still switching. */
         if (!sUiDirty && wanted_screen() == sShownScreen && act != OD_ACT_NONE && sMenuFrame - sLastBuildFrame >= 20 &&
-            sStateAge >= 30) {
+            sStateAge >= 60) {
             apply_action(act, arg);
             if (od_run_validate(&gOdRun) != 0) {
                 recomp_printf("[Overdrive] repaired an invalid inventory state after action %d\n", act);

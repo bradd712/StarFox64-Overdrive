@@ -1,0 +1,70 @@
+From 13338ba5f5a566ab20a1cf9056f3592bf0289896 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 02:05:57 -0500
+Subject: [PATCH] Wait ~1s after a game state change before accepting menu
+ presses; full-run UI test through boss blinds
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_011PXLexVQRprumUC2YFEcpP
+---
+ src/overdrive/od_game.c |  2 +-
+ tests/ui_smoke.c        | 30 ++++++++++++++++++++++++++++++
+ 2 files changed, 31 insertions(+), 1 deletion(-)
+
+diff --git a/src/overdrive/od_game.c b/src/overdrive/od_game.c
+index 71dd593..6baa649 100644
+--- a/src/overdrive/od_game.c
++++ b/src/overdrive/od_game.c
+@@ -353,7 +353,7 @@ RECOMP_HOOK("Game_Update") void od_on_game_update_pre(void) {
+          * end -> map, map -> play), before presses count: pressing CONTINUE the instant it appears used to run the
+          * next phase while the game was still switching. */
+         if (!sUiDirty && wanted_screen() == sShownScreen && act != OD_ACT_NONE && sMenuFrame - sLastBuildFrame >= 20 &&
+-            sStateAge >= 30) {
++            sStateAge >= 60) {
+             apply_action(act, arg);
+             if (od_run_validate(&gOdRun) != 0) {
+                 recomp_printf("[Overdrive] repaired an invalid inventory state after action %d\n", act);
+diff --git a/tests/ui_smoke.c b/tests/ui_smoke.c
+index e9bee72..d7535c2 100644
+--- a/tests/ui_smoke.c
++++ b/tests/ui_smoke.c
+@@ -54,6 +54,36 @@ int main(void) {
+         }
+     }
+     od_ui_show_screen(OD_SCREEN_SHOP);
++    { /* whole runs: build the screen of every phase as it is reached, through boss blinds and several antes */
++        int run, step;
++        for (run = 0; run < 40; run++) {
++            OdMeta m; OdRun* r = &gOdRun; int lv;
++            od_meta_init(&m);
++            od_run_start(r, &m, 9000 + run);
++            for (step = 0; step < 60 && r->phase != OD_PHASE_RUN_OVER; step++) {
++                if (r->phase == OD_PHASE_BLIND_SELECT) {
++                    od_ui_show_screen(OD_SCREEN_BLIND);
++                    od_select_blind(r, &lv);
++                } else if (r->phase == OD_PHASE_STAGE) {
++                    r->credits += 300 * run;
++                    r->live.score = r->target[r->current] + (run % 3 ? 100 : -50);
++                    od_stage_end(r, &m, 1);
++                } else if (r->phase == OD_PHASE_CASHOUT) {
++                    od_ui_show_screen(OD_SCREEN_CASHOUT);
++                    od_cashout_continue(r);
++                } else if (r->phase == OD_PHASE_SHOP) {
++                    int b;
++                    od_ui_show_screen(OD_SCREEN_SHOP);
++                    for (b = 0; b < OD_SHOP_SIZE; b++) od_shop_buy(r, b);
++                    od_ui_show_screen(OD_SCREEN_SHOP);
++                    od_shop_reroll(r);
++                    od_ui_show_screen(OD_SCREEN_SHOP);
++                    od_shop_leave(r);
++                } else break;
++            }
++            od_ui_show_screen(OD_SCREEN_OVER);
++        }
++    }
+     printf("ui smoke ok: %d calls, %d text sets, longest %d\n", g_calls, notes, longest);
+     return 0;
+ }
+-- 
+2.43.0
+
