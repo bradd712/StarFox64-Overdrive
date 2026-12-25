@@ -10,6 +10,7 @@
 #include "od_world.h"
 
 extern void Effect_Sparkle_Spawn(f32 xPos, f32 yPos, f32 zPos, f32 scale2);
+extern void Effect_Effect384_Spawn(f32 xPos, f32 yPos, f32 zPos, f32 scale1, s32 arg4);
 
 #define MAX_MISSILES 6
 #define MAX_MARKS 4
@@ -354,46 +355,101 @@ static void tesla_tick(int newKills) {
     }
 }
 
-static void orbital_begin(const Ray* ray) {
-    int k;
-    int skip = -1;
-    sStrikeCount = 0;
-    for (k = 0; k < 3; k++) {
-        int t = nearest_target(ray, 5000.0f * 5000.0f, skip, 1);
-        if (t < 0) {
-            break;
-        }
-        sStrikeX[sStrikeCount] = gActors[t].obj.pos.x;
-        sStrikeY[sStrikeCount] = gActors[t].obj.pos.y;
-        sStrikeZ[sStrikeCount] = gActors[t].obj.pos.z;
-        sStrikeCount++;
-        skip = t;
-        /* nearest_target only skips one index, so walk the list forward by marking this one as spent */
-        gActors[t].lockOnTimers[0] = 0;
-        break;
-    }
-    if (sStrikeCount == 0) {
-        /* nothing ahead: strike a point in front of the Arwing */
-        sStrikeX[0] = ray->ox + ray->dx * 1800.0f;
-        sStrikeY[0] = ray->oy;
-        sStrikeZ[0] = ray->oz + ray->dz * 1800.0f;
-        sStrikeCount = 1;
+/* Orbital Strike. The Arwing flies several hundred units per second, so a fixed world point is behind the camera
+ * long before the strike lands. Each strike point therefore FOLLOWS its target actor; when the target is gone the
+ * point falls back to a spot ahead of the Arwing, recomputed every tick. */
+static int sStrikeIdx[3];
+static int sStrikeId[3];
+static f32 sAheadDist;
+
+static void glow(f32 x, f32 y, f32 z, f32 scale) {
+    if (sBudget > 0 && sFree >= 35) {
+        sBudget--;
+        sFree--;
+        Effect_Effect384_Spawn(x, y, z, scale, 6);
     }
 }
 
-static void orbital_charge(void) {
+static void orbital_update_points(const Ray* ray) {
     int k;
     for (k = 0; k < sStrikeCount; k++) {
-        /* targeting beacon: a column of sparks above the mark */
-        f32 h = 120.0f + (f32) (rnd() % 8) * 110.0f;
-        spark(sStrikeX[k], sStrikeY[k] + h, sStrikeZ[k], 4.0f);
-        spark(sStrikeX[k] + 160.0f, sStrikeY[k], sStrikeZ[k], 3.0f);
-        spark(sStrikeX[k] - 160.0f, sStrikeY[k], sStrikeZ[k], 3.0f);
+        int idx = sStrikeIdx[k];
+        if (idx >= 0) {
+            const Actor* a = &gActors[idx];
+            if (is_target(a) && a->obj.id == sStrikeId[k]) {
+                sStrikeX[k] = a->obj.pos.x;
+                sStrikeY[k] = a->obj.pos.y;
+                sStrikeZ[k] = a->obj.pos.z;
+                continue;
+            }
+            sStrikeIdx[k] = -1; /* target destroyed or gone: keep striking the area where it was, ahead of the ship */
+        }
+        sStrikeX[k] = ray->ox + ray->dx * sAheadDist + (f32) (k - 1) * 450.0f;
+        sStrikeY[k] = ray->oy + ray->dy * sAheadDist;
+        sStrikeZ[k] = ray->oz + ray->dz * sAheadDist;
     }
 }
 
-static void orbital_strike(void) {
+static void orbital_begin(const Ray* ray) {
+    int k, j;
+    int used[3] = { -1, -1, -1 };
+    sStrikeCount = 0;
+    sAheadDist = 1800.0f;
+    for (k = 0; k < 3; k++) {
+        int i, best = -1;
+        f32 bestD = 6000.0f * 6000.0f;
+        for (i = 0; i < MAX_ACTORS; i++) {
+            const Actor* a = &gActors[i];
+            f32 vx, vy, vz, d2;
+            int dup = 0;
+            if (!is_target(a)) {
+                continue;
+            }
+            for (j = 0; j < k; j++) {
+                dup |= (used[j] == i);
+            }
+            vx = a->obj.pos.x - ray->ox;
+            vy = a->obj.pos.y - ray->oy;
+            vz = a->obj.pos.z - ray->oz;
+            if (dup || (vx * ray->dx + vy * ray->dy + vz * ray->dz) <= 0.0f) {
+                continue;
+            }
+            d2 = vx * vx + vy * vy + vz * vz;
+            if (d2 < bestD) {
+                bestD = d2;
+                best = i;
+            }
+        }
+        if (best < 0) {
+            break;
+        }
+        used[k] = best;
+        sStrikeIdx[k] = best;
+        sStrikeId[k] = gActors[best].obj.id;
+        sStrikeCount++;
+    }
+    if (sStrikeCount == 0) {
+        sStrikeIdx[0] = -1;
+        sStrikeCount = 1;
+    }
+    orbital_update_points(ray);
+}
+
+static void orbital_charge(const Ray* ray) {
+    int k;
+    orbital_update_points(ray);
+    for (k = 0; k < sStrikeCount; k++) {
+        /* targeting beacon: a column of sparks above the mark and a tightening ring */
+        f32 h = 120.0f + (f32) (rnd() % 8) * 110.0f;
+        f32 ang = (f32) (rnd() % 12) * 0.5236f;
+        spark(sStrikeX[k], sStrikeY[k] + h, sStrikeZ[k], 4.0f);
+        spark(sStrikeX[k] + __cosf(ang) * 650.0f, sStrikeY[k], sStrikeZ[k] + __sinf(ang) * 650.0f, 3.5f);
+    }
+}
+
+static void orbital_strike(const Ray* ray) {
     int k, i, h;
+    orbital_update_points(ray);
     for (k = 0; k < sStrikeCount; k++) {
         for (i = 0; i < MAX_ACTORS; i++) {
             Actor* a = &gActors[i];
@@ -404,18 +460,20 @@ static void orbital_strike(void) {
             vx = a->obj.pos.x - sStrikeX[k];
             vy = a->obj.pos.y - sStrikeY[k];
             vz = a->obj.pos.z - sStrikeZ[k];
-            if (vx * vx + vy * vy + vz * vz < 650.0f * 650.0f) { /* the same radius as the ring drawn below */
+            if (vx * vx + vy * vy + vz * vz < 750.0f * 750.0f) {
                 a->timer_0C2 = 0;
                 hurt(a, 100);
+                glow(a->obj.pos.x, a->obj.pos.y, a->obj.pos.z, 45.0f);
             }
         }
         sBudget = 26;
-        for (h = 0; h < 10; h++) {
+        glow(sStrikeX[k], sStrikeY[k], sStrikeZ[k], 70.0f);
+        for (h = 0; h < 8; h++) {
             spark(sStrikeX[k], sStrikeY[k] + 80.0f + (f32) h * 130.0f, sStrikeZ[k], 7.0f);
         }
         for (h = 0; h < 12; h++) {
             f32 ang = (f32) h * 0.5236f; /* 30 degrees */
-            spark(sStrikeX[k] + __cosf(ang) * 650.0f, sStrikeY[k], sStrikeZ[k] + __sinf(ang) * 650.0f, 5.0f);
+            spark(sStrikeX[k] + __cosf(ang) * 750.0f, sStrikeY[k], sStrikeZ[k] + __sinf(ang) * 750.0f, 5.0f);
         }
     }
     sStrikeCount = 0;
@@ -627,7 +685,7 @@ void od_world_tick(Player* pl, int newKills) {
                 tesla_tick(newKills);
                 break;
             case OD_AB_ORBITAL_STRIKE:
-                orbital_charge();
+                orbital_charge(&ray);
                 break;
             case OD_AB_DEAD_EYE:
                 marks_tick(newKills, 1);
@@ -644,7 +702,7 @@ void od_world_tick(Player* pl, int newKills) {
         if (active == OD_AB_RAILGUN) {
             railgun_fire(&ray);
         } else if (active == OD_AB_ORBITAL_STRIKE) {
-            orbital_strike();
+            orbital_strike(&ray);
         } else if (active == OD_AB_DEAD_EYE) {
             int m;
             for (m = 0; m < sMarkCount; m++) {

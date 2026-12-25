@@ -43,6 +43,16 @@ int main(void) {
     od_debug_set(&gOdRun, 1);
     gOdRun.phase = OD_PHASE_SHOP;
     for (s = 0; s < 4; s++) { int pg; for (pg = 0; pg < 4; pg++) { gOdDebugTab = s; gOdDebugPage = pg; od_debug_give(&gOdRun, s, 1 + pg); od_ui_show_screen(OD_SCREEN_DEBUG); od_ui_nav(1); } }
+    { /* rapid open/close stress with out-of-range tab/page values */
+        int k;
+        for (k = 0; k < 600; k++) {
+            gOdDebugTab = (k * 7) % 9 - 2;
+            gOdDebugPage = (k * 13) % 40 - 5;
+            od_ui_show_screen((k & 1) ? OD_SCREEN_DEBUG : OD_SCREEN_SHOP);
+            od_ui_nav((k % 2) ? 1 : -1);
+            od_ui_poll_hover();
+        }
+    }
     od_ui_show_screen(OD_SCREEN_SHOP);
     printf("ui smoke ok: %d calls, %d text sets, longest %d\n", g_calls, notes, longest);
     return 0;

@@ -59,6 +59,7 @@ static int sInputLock;
 int gOdDebugTab = -1;
 int gOdDebugPage;
 static int sKonamiIdx;
+static int sMenuFrame, sLastBuildFrame;
 static int sPrevDUp; /* D-Pad Up edge detection for the Active Ability */
 
 /* ---- in-world effects for Active Abilities ----
@@ -271,14 +272,21 @@ static void apply_action(int act, int arg) {
                 } else {
                     gOdDebugTab = (arg / 100) & 3;
                     gOdDebugPage = arg % 100;
+                    if (gOdDebugPage > 9) {
+                        gOdDebugPage = 0;
+                    }
                 }
             }
             break;
         case OD_ACT_DEBUG_GIVE:
-            od_debug_give(&gOdRun, arg / 1000, arg % 1000);
+            if (gOdRun.debug) {
+                od_debug_give(&gOdRun, arg / 1000, arg % 1000);
+            }
             break;
         case OD_ACT_DEBUG_REMOVE:
-            od_debug_remove(&gOdRun, arg / 1000, arg % 1000);
+            if (gOdRun.debug) {
+                od_debug_remove(&gOdRun, arg / 1000, arg % 1000);
+            }
             break;
         case OD_ACT_MODE_SELECT:
             sMode = OD_MODE_UNSET;
@@ -337,7 +345,7 @@ RECOMP_HOOK("Game_Update") void od_on_game_update_pre(void) {
         if (!sUiDirty && wanted_screen() == sShownScreen && act != OD_ACT_NONE) {
             apply_action(act, arg);
             if (od_run_validate(&gOdRun) != 0) {
-                recomp_printf("[Overdrive] repaired an invalid inventory state after action %d\\n", act);
+                recomp_printf("[Overdrive] repaired an invalid inventory state after action %d\n", act);
             }
             sActionLock = 8;
         }
@@ -367,7 +375,11 @@ RECOMP_HOOK("Game_Update") void od_on_game_update_pre(void) {
     }
 
     want = wanted_screen();
-    if (want != sShownScreen || sUiDirty) {
+    sMenuFrame++;
+    /* Rebuilding a screen destroys and recreates every element. Back-to-back rebuilds (entering the debug shop in a
+     * hurry, mashing the Konami code, buying while a screen is still switching) are coalesced: wait a few frames. */
+    if ((want != sShownScreen || sUiDirty) && sMenuFrame - sLastBuildFrame >= 6) {
+        sLastBuildFrame = sMenuFrame;
         if (want != sShownScreen) {
             sInputLock = 12; /* ignore the pad briefly so a held A cannot act on the new screen */
         }
@@ -385,7 +397,7 @@ RECOMP_HOOK("Game_Update") void od_on_game_update_pre(void) {
         if ((sShownScreen == OD_SCREEN_SHOP || sShownScreen == OD_SCREEN_DEBUG) && gOdRun.phase == OD_PHASE_SHOP) {
             static const u16 code[10] = { CONT_UP, CONT_UP, CONT_DOWN, CONT_DOWN, CONT_LEFT, CONT_RIGHT, CONT_LEFT, CONT_RIGHT, CONT_B, CONT_A };
             u16 pressed = edge & (CONT_UP | CONT_DOWN | CONT_LEFT | CONT_RIGHT | CONT_A | CONT_B);
-            if (pressed != 0) {
+            if (pressed != 0 && sMenuFrame - sLastBuildFrame >= 20) {
                 if (pressed == code[sKonamiIdx]) {
                     sKonamiIdx++;
                 } else {
