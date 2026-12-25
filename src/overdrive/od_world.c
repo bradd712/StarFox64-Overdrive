@@ -5,6 +5,7 @@
 #include "context.h"
 #include "sf64player.h"
 #include "sf64event.h"
+#include "sfx.h"
 
 #include "od_game.h"
 #include "od_world.h"
@@ -44,6 +45,19 @@ static int sFree;                  /* free effect slots this tick */
 static int sBudget;                /* sparkles we may still spawn this tick */
 static int sSmoke;                 /* smoke puffs we may still spawn this tick */
 static int sVfxOff;                /* kill switch: the shared effect pool ran dry, no more VFX this stage */
+
+/* ---- sound: the game's own effects, triggered by id. Rate limited, and switchable in the mod config. ---- */
+
+static Player* sPl;
+static int sSfxLast = -100;
+
+static void play_sfx(u32 id) {
+    if (sPl == NULL || recomp_get_config_u32("ability_sfx") != 0 || sTick - sSfxLast < 5) {
+        return;
+    }
+    sSfxLast = sTick;
+    AUDIO_PLAY_SFX(id, sPl->sfxSource, 4);
+}
 
 /* ---- helpers ---- */
 
@@ -665,6 +679,8 @@ void od_world_reset(void) {
     sBountyIdx = -1;
     sStrikeCount = 0;
     sVfxOff = 0;
+    sPl = NULL;
+    sSfxLast = -100;
     sPrevActive = 0;
     sPrevLeft = 0;
     sTick = 0;
@@ -690,6 +706,7 @@ void od_world_tick(Player* pl, int newKills) {
         return;
     }
 
+    sPl = pl;
     count_free_effects();
     sBudget = 6;
     make_ray(pl, &ray);
@@ -698,6 +715,20 @@ void od_world_tick(Player* pl, int newKills) {
         recomp_printf("[Overdrive] world ability %d %s (stage %d)\n", active, started ? "start" : "end", (int) gCurrentLevel);
     }
     if (started) {
+        switch (active) {
+            case OD_AB_TRUE_LASER:
+            case OD_AB_RAILGUN:
+                play_sfx(NA_SE_LOCK_ON_LASER);
+                break;
+            case OD_AB_TESLA_CANNON:
+            case OD_AB_ORBITAL_STRIKE:
+            case OD_AB_DEAD_EYE:
+            case OD_AB_BOUNTY_HUNTER:
+                play_sfx(NA_SE_LOCK_ON);
+                break;
+            default:
+                break;
+        }
         sBudget = 4;
         switch (active) {
             case OD_AB_DEAD_EYE:
@@ -735,6 +766,7 @@ void od_world_tick(Player* pl, int newKills) {
                 break;
             case OD_AB_SWARM_MISSILES:
                 if ((left % 24) == 0) {
+                    play_sfx(NA_SE_ARWING_SHOT_F);
                     launch_missile(&ray);
                 }
                 break;
@@ -763,8 +795,10 @@ void od_world_tick(Player* pl, int newKills) {
     if (ended) {
         sBudget = 24;
         if (active == OD_AB_RAILGUN) {
+            play_sfx(NA_SE_EN_EXPLOSION_M);
             railgun_fire(&ray);
         } else if (active == OD_AB_ORBITAL_STRIKE) {
+            play_sfx(NA_SE_EN_EXPLOSION_M);
             orbital_strike(&ray);
         } else if (active == OD_AB_DEAD_EYE) {
             int m;

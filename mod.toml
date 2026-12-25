@@ -93,6 +93,14 @@ options = [ "On", "Off" ]
 default = "On"
 
 [[manifest.config_options]]
+id = "ability_sfx"
+name = "Ability Sounds"
+description = "OverDrive: play the game's own sound effects when active abilities fire. Turn off if the game crashes with sound-related errors."
+type = "Enum"
+options = [ "On", "Off" ]
+default = "On"
+
+[[manifest.config_options]]
 id = "ability_world"
 name = "Ability Weapons"
 description = "OverDrive: weapon abilities (True Laser, Railgun, Missiles, Tesla, Orbital Strike, enemy marks) act on real enemies. Turn off if the game crashes while one is active."
