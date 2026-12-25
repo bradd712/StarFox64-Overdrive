@@ -640,6 +640,9 @@ void od_world_tick(Player* pl, int newKills) {
     sBudget = 6;
     make_ray(pl, &ray);
 
+    if (started || ended) {
+        recomp_printf("[Overdrive] world ability %d %s (stage %d)\n", active, started ? "start" : "end", (int) gCurrentLevel);
+    }
     if (started) {
         sBudget = 4;
         switch (active) {
