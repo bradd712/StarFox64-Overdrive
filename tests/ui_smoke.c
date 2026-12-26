@@ -93,10 +93,6 @@ int main(void) {
             gOdDebugPage = (int) ((rng >> 12) % 4);
             od_debug_give(&gOdRun, 1 + (int) ((rng >> 16) % 4), 1 + (int) ((rng >> 20) % 8));
             od_ui_show_screen(OD_SCREEN_DEBUG);
-            od_debug_give(&gOdRun, 1 + (int) ((rng >> 4) % 4), 1 + (int) ((rng >> 9) % 6));
-            od_ui_debug_refresh();
-            od_debug_remove(&gOdRun, (int) ((rng >> 6) % 4), (int) ((rng >> 10) % 4));
-            od_ui_debug_refresh();
             od_ui_nav((rng & 1) ? 1 : -1);
             od_ui_poll_hover();
             od_ui_confirm();
@@ -110,14 +106,12 @@ int main(void) {
         for (k = 0; k < 6; k++) od_debug_give(&gOdRun, 1, 1 + k);
         for (k = 0; k < 5; k++) od_debug_give(&gOdRun, 2, 1 + k);
         od_ui_show_screen(OD_SCREEN_DEBUG);
-        od_ui_debug_refresh();
         for (pg = 0; pg < 3; pg++) {
             gOdDebugTab = 3; gOdDebugPage = pg;
             od_ui_show_screen(OD_SCREEN_SHOP);
             od_ui_show_screen(OD_SCREEN_DEBUG);
             for (k = 0; k < 60; k++) { od_ui_nav(1); od_ui_poll_hover(); od_ui_confirm(); }
             od_debug_give(&gOdRun, 3, 1 + pg * 10);
-            od_ui_debug_refresh();
             for (k = 0; k < 60; k++) { od_ui_nav(-1); od_ui_confirm(); }
         }
     }

@@ -83,6 +83,7 @@ static int sNavCount;
 static int sSel;
 static int sLastScreen = -1; /* rebuilding the same screen (after a buy) keeps your highlight */
 static int sBuildLate; /* set while building the loadout so its buttons are navigated last */
+static int sChipRemove, sChipArg; /* debug catalog: loadout chips remove their item when pressed */
 static int sNextInfoKind, sNextInfoId; /* info for the next button() call */
 static volatile int sHoverReq = -1;     /* button index the mouse is over (written by the UI thread, read by the game) */
 static RecompuiResource sInfoName = RECOMPUI_NULL_RESOURCE;
@@ -209,6 +210,26 @@ static void header_row(RecompuiContext c, RecompuiResource parent, const char* t
     stat(c, row, "CREDITS", b, &COL_GOLD, 30);
 }
 
+/* One-line summary chip used on the blind screen: fixed height so nothing can overlap. */
+static void chip_line(RecompuiContext c, RecompuiResource row, const char* label, const RecompuiColor* line, float w,
+                      int infoKind, int infoId) {
+    if (infoId != 0) { /* owned item: a (do-nothing) button so it can be highlighted and read */
+        RecompuiResource e;
+        sBuildLate = 1;
+        sNextInfoKind = infoKind;
+        sNextInfoId = infoId;
+        e = button(c, row, label, 0, sChipRemove ? OD_ACT_DEBUG_REMOVE : OD_ACT_NONE, sChipRemove ? sChipArg : 0, w, 30);
+        sBuildLate = 0;
+        outline(e, line, 1);
+    } else {
+        RecompuiResource chip = box(c, row, 1, &COL_PANEL2, 6, 6, 0);
+        size(chip, w, 30);
+        recompui_set_align_items(chip, ALIGN_ITEMS_CENTER);
+        outline(chip, line, 1);
+        text(c, chip, label, 13, &COL_DIM);
+    }
+}
+
 static void make_info_box(RecompuiContext c, RecompuiResource parent, float w, float h) {
     RecompuiResource info = box(c, parent, 0, &COL_PANEL, 10, 12, 4);
     size(info, w, h);
@@ -219,132 +240,48 @@ static void make_info_box(RecompuiContext c, RecompuiResource parent, float w, f
     sInfoDesc = text(c, info, "", 12, &COL_DIM);
 }
 
-/* Debug catalog loadout: every slot is a button holding a label, built once. Giving or removing an item only restyles
- * these 14 chips (text, colour, what pressing does) instead of rebuilding ~100 elements for every press. */
-#define DBG_CHIPS 14
-static struct {
-    int btn; /* index into sBtns, -1 if the button table was full */
-    RecompuiResource label;
-    RecompuiResource el;
-} sChipSlot[DBG_CHIPS];
-static int sChipSlots;
-
-static void chip_desc(int k, char* b, const RecompuiColor** col, int* act, int* arg, int* kind, int* id) {
-    b[0] = 0;
-    *act = OD_ACT_NONE;
-    *arg = 0;
-    if (k < OD_EQUIP_SLOTS) {
-        const OdEquipDef* d = od_equip_def(gOdRun.equip[k].id);
-        od_cat(b, BUF, d->name);
-        od_cat(b, BUF, "  L");
-        od_cat_int(b, BUF, gOdRun.equip[k].level);
-        *col = rarity_color(d->rarity);
-        *kind = 1;
-        *id = gOdRun.equip[k].id;
-    } else if (k == OD_EQUIP_SLOTS) {
-        const OdAbilityDef* ad = od_ability_def(gOdRun.active);
-        od_cat(b, BUF, gOdRun.active ? ad->name : "No Active Ability");
-        *col = gOdRun.active ? rarity_color(ad->rarity) : &COL_LINE;
-        *kind = 4;
-        *id = gOdRun.active;
-        if (*id) {
-            *act = OD_ACT_DEBUG_REMOVE;
-            *arg = 3000;
-        }
-    } else if (k < OD_EQUIP_SLOTS + 1 + OD_PASSIVE_SLOTS) {
-        int i = k - OD_EQUIP_SLOTS - 1;
-        const OdPassiveDef* d = od_passive_def(gOdRun.passive[i]);
-        od_cat(b, BUF, gOdRun.passive[i] ? d->name : "Empty Flight Card slot");
-        *col = gOdRun.passive[i] ? rarity_color(d->rarity) : &COL_LINE;
-        *kind = 2;
-        *id = gOdRun.passive[i];
-        if (*id) {
-            *act = OD_ACT_DEBUG_REMOVE;
-            *arg = 1000 + i;
-        }
-    } else {
-        int i = k - OD_EQUIP_SLOTS - 1 - OD_PASSIVE_SLOTS;
-        const OdModDef* d = od_mod_def(gOdRun.mod[i]);
-        od_cat(b, BUF, gOdRun.mod[i] ? d->name : "Empty Upgrade slot");
-        *col = gOdRun.mod[i] ? rarity_color(d->rarity) : &COL_LINE;
-        *kind = 3;
-        *id = gOdRun.mod[i];
-        if (*id) {
-            *act = OD_ACT_DEBUG_REMOVE;
-            *arg = 2000 + i;
-        }
-    }
-}
-
-static void debug_chip(RecompuiContext c, RecompuiResource row, int k, float w) {
+static void loadout(RecompuiContext c, RecompuiResource parent) {
     char b[BUF];
-    const RecompuiColor* col;
-    int act, arg, kind, id;
-    RecompuiResource e;
-    chip_desc(k, b, &col, &act, &arg, &kind, &id);
-    sBuildLate = 1;
-    sNextInfoKind = kind;
-    sNextInfoId = id;
-    e = button(c, row, "", 0, act, arg, w, 30);
-    sBuildLate = 0;
-    outline(e, col, 1);
-    sChipSlot[k].btn = sBtnCount > 0 && sBtnCount <= MAX_BTNS && sBtns[sBtnCount - 1].id == e ? sBtnCount - 1 : -1;
-    sChipSlot[k].el = e;
-    sChipSlot[k].label = text(c, e, b, 13, id ? &COL_TEXT : &COL_DIM);
-    sChipSlots = k + 1;
-}
-
-static void build_debug_loadout(RecompuiContext c, RecompuiResource parent) {
-    int k = 0;
     int i;
     RecompuiResource panel = box(c, parent, 0, &COL_PANEL, 10, 10, 6);
     RecompuiResource row;
+
     size(panel, 1192, -1);
-    sChipSlots = 0;
     row = box(c, panel, 1, 0, 0, 0, 6);
     for (i = 0; i < OD_EQUIP_SLOTS; i++) {
-        debug_chip(c, row, k++, 226);
+        const OdEquipDef* d = od_equip_def(gOdRun.equip[i].id);
+        b[0] = 0;
+        od_cat(b, BUF, d->name);
+        od_cat(b, BUF, "  L");
+        od_cat_int(b, BUF, gOdRun.equip[i].level);
+        {
+            int keep = sChipRemove;
+            sChipRemove = 0;
+            chip_line(c, row, b, rarity_color(d->rarity), 226, 1, gOdRun.equip[i].id);
+            sChipRemove = keep;
+        }
     }
-    debug_chip(c, row, k++, 262);
+    {
+        const OdAbilityDef* ad = od_ability_def(gOdRun.active);
+        b[0] = 0;
+        od_cat(b, BUF, gOdRun.active ? ad->name : "No Active Ability");
+        sChipArg = 3000;
+        chip_line(c, row, b, gOdRun.active ? rarity_color(ad->rarity) : &COL_LINE, 262, 4, gOdRun.active);
+    }
     row = box(c, panel, 1, 0, 0, 0, 6);
     for (i = 0; i < OD_PASSIVE_SLOTS; i++) {
-        debug_chip(c, row, k++, 226);
+        int id = gOdRun.passive[i];
+        const OdPassiveDef* d = od_passive_def(id);
+        sChipArg = 1000 + i;
+        chip_line(c, row, id ? d->name : "Empty Flight Card slot", id ? rarity_color(d->rarity) : &COL_LINE, 226, 2, id);
     }
     row = box(c, panel, 1, 0, 0, 0, 6);
     for (i = 0; i < OD_MOD_SLOTS; i++) {
-        debug_chip(c, row, k++, 288);
+        int id = gOdRun.mod[i];
+        const OdModDef* d = od_mod_def(id);
+        sChipArg = 2000 + i;
+        chip_line(c, row, id ? d->name : "Empty Upgrade slot", id ? rarity_color(d->rarity) : &COL_LINE, 288, 3, id);
     }
-}
-
-static int sInfoShownKind = -1, sInfoShownId = -1;
-static void update_info(int navIndex);
-
-/* restyle the loadout chips from gOdRun without touching the element tree */
-void od_ui_debug_refresh(void) {
-    int k;
-    if (!sMenuVisible || sLastScreen != OD_SCREEN_DEBUG || sChipSlots != DBG_CHIPS) {
-        return;
-    }
-    recompui_open_context(sMenuCtx);
-    for (k = 0; k < DBG_CHIPS; k++) {
-        char b[BUF];
-        const RecompuiColor* col;
-        int act, arg, kind, id;
-        chip_desc(k, b, &col, &act, &arg, &kind, &id);
-        recompui_set_text(sChipSlot[k].label, b);
-        recompui_set_color(sChipSlot[k].label, id ? &COL_TEXT : &COL_DIM);
-        recompui_set_border_color(sChipSlot[k].el, col);
-        if (sChipSlot[k].btn >= 0) {
-            sBtns[sChipSlot[k].btn].act = act;
-            sBtns[sChipSlot[k].btn].arg = arg;
-            sBtns[sChipSlot[k].btn].infoKind = kind;
-            sBtns[sChipSlot[k].btn].infoId = id;
-        }
-    }
-    sInfoShownKind = -1;
-    sInfoShownId = -1;
-    update_info(sSel);
-    recompui_close_context(sMenuCtx);
 }
 
 /* ---- screens ---- */
@@ -878,7 +815,9 @@ static void build_debug(RecompuiContext c, RecompuiResource body) {
         od_cat(b, BUF, "   Press an item to equip it (equipment: again to cycle levels). Press an equipped chip to remove it.");
         text(c, body, b, 12, &COL_DIM);
     }
-    build_debug_loadout(c, body);
+    sChipRemove = 1;
+    loadout(c, body);
+    sChipRemove = 0;
     make_info_box(c, body, 1192, 64);
 }
 
@@ -897,6 +836,7 @@ static void style_selected(int navIndex, int selected) {
 }
 
 /* Fill the description box for the highlighted button (shop only). */
+static int sInfoShownKind = -1, sInfoShownId = -1;
 
 static void update_info(int navIndex) {
     const char* name = 0;
