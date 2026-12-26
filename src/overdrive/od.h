@@ -248,7 +248,9 @@ typedef enum {
 
 /* HUD popups: the run core says what happened, the HUD decides how to show it. One slot: the newest wins. */
 enum { OD_POP_NONE, OD_POP_JACKPOT, OD_POP_NOPE, OD_POP_ROLL_X2, OD_POP_ROLL_HALF, OD_POP_BURST, OD_POP_CREDIT,
-       OD_POP_RESTORED, OD_POP_SHIELD, OD_POP_BOMBS, OD_POP_MARKS };
+       OD_POP_RESTORED, OD_POP_SHIELD, OD_POP_BOMBS, OD_POP_MARKS,
+       OD_POP_ABKILL, /* val = ability id: its per-kill message */
+       OD_POP_X3, OD_POP_ENERGY, OD_POP_INTERCEPT, OD_POP_CLAIMED, OD_POP_CHAIN, OD_POP_PIERCE };
 
 typedef struct {
     int id;
@@ -345,6 +347,7 @@ typedef struct {
     int boostReq;      /* Warp Capacitor: ask the glue to refill the boost meter */
     int reflectStored; /* Reflective Armor: hits waiting to be reflected */
     int livesLost;     /* revives used this blind (Peppy's Wisdom) */
+    int abMarks;       /* Dead Eye: targets currently marked (set by the world half) */
     int popKind, popVal, popSeq; /* latest HUD popup request (see OD_POP_*) */
 
     /* Active Ability state for this blind (all in 30 Hz ticks) */

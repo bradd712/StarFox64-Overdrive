@@ -299,6 +299,9 @@ static void true_laser(const Ray* ray) {
         Actor* a = &gActors[i];
         if (is_target(a) && in_ray(ray, a->obj.pos.x, a->obj.pos.y + a->info.targetOffset * 0.5f, a->obj.pos.z, 150.0f, 6000.0f, &t)) {
             hurt(a, 10);
+            if ((sTick & 7) == 0) {
+                od_pop(&gOdRun, OD_POP_PIERCE, 0);
+            }
             spark(a->obj.pos.x, a->obj.pos.y, a->obj.pos.z, 5.0f);
             if ((sTick & 3) == 0) {
                 smoke(a->obj.pos.x, a->obj.pos.y, a->obj.pos.z, 5.0f);
@@ -476,6 +479,7 @@ static void tesla_tick(int newKills) {
                               bz + (t->obj.pos.z - bz) * u + (f32) ((int) (rnd() % 121) - 60), 3.0f);
                     }
                     glow(t->obj.pos.x, t->obj.pos.y, t->obj.pos.z, 28.0f);
+                    od_pop(&gOdRun, OD_POP_CHAIN, 0);
                 }
                 spark(t->obj.pos.x, t->obj.pos.y, t->obj.pos.z, 7.0f);
                 chains++;
@@ -787,9 +791,11 @@ void od_world_tick(Player* pl, int newKills) {
     }
     if (active == OD_AB_DEAD_EYE && left > 0 && sMarkCount != sLastPopMarks) {
         sLastPopMarks = sMarkCount;
+        gOdRun.live.abMarks = sMarkCount;
         od_pop(&gOdRun, OD_POP_MARKS, sMarkCount);
     } else if (active != OD_AB_DEAD_EYE || left <= 0) {
         sLastPopMarks = -1;
+        gOdRun.live.abMarks = 0;
     }
     if (started) {
         switch (active) {

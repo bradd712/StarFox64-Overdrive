@@ -694,6 +694,7 @@ void od_event_kills(OdRun* r, int n) {
             if (rp == 0 && r->active == OD_AB_BOUNTY_HUNTER && r->live.abMark && !r->live.abWorld) {
                 r->live.abMark = 0;
                 pts = clamp_i(pts, 0, OD_MAX_SCORE / 3) * 3;
+                od_pop(r, OD_POP_X3, 3);
             }
             if (rp == 0 && r->active == OD_AB_HIGH_ROLLER && r->live.abRollLeft > 0) {
                 pts = (clamp_i(pts, 0, OD_MAX_SCORE / 2) * r->live.abRollMult) / 100;
@@ -711,7 +712,23 @@ void od_event_kills(OdRun* r, int n) {
             }
             if (rp == 0 && r->active == OD_AB_ENERGY_ABSORPTION && r->live.abCharge > 0) {
                 pts = clamp_i(pts, 0, OD_MAX_SCORE / 6) * (1 + r->live.abCharge);
+                od_pop(r, OD_POP_ENERGY, r->live.abCharge);
                 r->live.abCharge = 0;
+            }
+            if (r->live.abLeft > 0) {
+                switch (r->active) {
+                    case OD_AB_OVERKILL:
+                    case OD_AB_FALCO:
+                    case OD_AB_PHANTOM_SQUADRON:
+                    case OD_AB_WING_FORMATION:
+                    case OD_AB_GRAVITY_WELL:
+                    case OD_AB_HYPERDRIVE:
+                    case OD_AB_SLIPPY:
+                        od_pop(r, OD_POP_ABKILL, r->active);
+                        break;
+                    default:
+                        break;
+                }
             }
             if (od_has_mod(r, OD_MOD_DOUBLE_OR_NOTHING)) {
                 int roll = od_rand_range(r, 100);
@@ -804,6 +821,7 @@ int od_event_damage(OdRun* r) {
             return 1; /* every hit is ignored */
         }
         if (fx->absorb == 2 && r->live.abAbsorb > 0) {
+            od_pop(r, OD_POP_INTERCEPT, r->live.abAbsorb - 1);
             if (--r->live.abAbsorb == 0) {
                 r->live.abLeft = 0;
             }
@@ -1908,5 +1926,6 @@ void od_marked_kill(OdRun* r) {
     } else if (r->active == OD_AB_BOUNTY_HUNTER) {
         ab_pay(r, 5);
         r->live.abMark = 0;
+        od_pop(r, OD_POP_CLAIMED, 5);
     }
 }

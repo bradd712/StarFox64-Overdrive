@@ -437,7 +437,7 @@ RECOMP_HOOK("Game_Update") void od_on_game_update_pre(void) {
         if (want != sShownScreen) {
             sInputLock = 12; /* ignore the pad briefly so a held A cannot act on the new screen */
         }
-        recomp_printf("[Overdrive] building screen %d\n", want);
+        recomp_printf("[Overdrive] building screen %d (debug tab %d page %d, active %d)\n", want, (int) gOdDebugTab, (int) gOdDebugPage, (int) gOdRun.active);
         od_ui_show_screen(want);
         recomp_printf("[Overdrive] screen %d ready (build #%d)\n", want, ++sBuildCount);
         sShownScreen = want;

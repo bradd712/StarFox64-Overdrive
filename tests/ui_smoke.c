@@ -103,6 +103,37 @@ int main(void) {
             if ((k % 7) == 0) od_ui_show_screen(OD_SCREEN_SHOP);
         }
     }
+    { /* the reported case: a full loadout with no Active Ability, then open the ACTIVES tab and browse it */
+        int k, pg;
+        gOdRun.debug = 1; gOdRun.active = 0;
+        for (k = 1; k < OD_EQ_COUNT; k++) od_debug_give(&gOdRun, 0, k);
+        for (k = 0; k < 6; k++) od_debug_give(&gOdRun, 1, 1 + k);
+        for (k = 0; k < 5; k++) od_debug_give(&gOdRun, 2, 1 + k);
+        od_ui_show_screen(OD_SCREEN_DEBUG);
+        od_ui_debug_refresh();
+        for (pg = 0; pg < 3; pg++) {
+            gOdDebugTab = 3; gOdDebugPage = pg;
+            od_ui_show_screen(OD_SCREEN_SHOP);
+            od_ui_show_screen(OD_SCREEN_DEBUG);
+            for (k = 0; k < 60; k++) { od_ui_nav(1); od_ui_poll_hover(); od_ui_confirm(); }
+            od_debug_give(&gOdRun, 3, 1 + pg * 10);
+            od_ui_debug_refresh();
+            for (k = 0; k < 60; k++) { od_ui_nav(-1); od_ui_confirm(); }
+        }
+    }
+    { /* every ability running, every popup kind: the status line, segment meter and popups must always build */
+        int ab, t, k;
+        for (ab = 1; ab < OD_AB_COUNT; ab++) {
+            gOdRun.active = ab; gOdRun.phase = OD_PHASE_STAGE;
+            for (t = 0; t < 200; t++) {
+                gOdRun.live.abLeft = od_ability_def(ab)->duration * OD_TICKS_PER_SEC - t * 2; if (gOdRun.live.abLeft < 1) gOdRun.live.abLeft = 1;
+                gOdRun.live.abCharge = t % 6; gOdRun.live.abAbsorb = t % 4; gOdRun.live.abMarks = t % 5; gOdRun.live.abMark = t & 1;
+                gOdRun.live.popKind = t % 17; gOdRun.live.popVal = t % 30; gOdRun.live.popSeq++;
+                for (k = 0; k < 2; k++) od_ui_hud_update();
+            }
+        }
+        gOdRun.active = 0;
+    }
     printf("ui smoke ok: %d calls, %d text sets, longest %d\n", g_calls, notes, longest);
     return 0;
 }
