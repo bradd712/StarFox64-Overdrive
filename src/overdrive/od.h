@@ -250,7 +250,7 @@ typedef enum {
 enum { OD_POP_NONE, OD_POP_JACKPOT, OD_POP_NOPE, OD_POP_ROLL_X2, OD_POP_ROLL_HALF, OD_POP_BURST, OD_POP_CREDIT,
        OD_POP_RESTORED, OD_POP_SHIELD, OD_POP_BOMBS, OD_POP_MARKS,
        OD_POP_ABKILL, /* val = ability id: its per-kill message */
-       OD_POP_X3, OD_POP_ENERGY, OD_POP_INTERCEPT, OD_POP_CLAIMED, OD_POP_CHAIN, OD_POP_PIERCE };
+       OD_POP_X3, OD_POP_ENERGY, OD_POP_INTERCEPT, OD_POP_CLAIMED, OD_POP_CHAIN, OD_POP_PIERCE, OD_POP_HOUSE };
 
 typedef struct {
     int id;
@@ -333,7 +333,6 @@ typedef struct {
     /* Upgrade state for this blind */
     int shieldPct; /* 0-100, set by the game glue every frame */
     int killsSinceGolden;
-    int killsSinceDon;
     int killsSinceGod;
     int killsSinceVamp;
     int killsSinceBomb;

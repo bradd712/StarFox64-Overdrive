@@ -538,7 +538,7 @@ static void hist_push(OdRun* r, int kind, int pts, int chips, int mult) {
         return;
     }
     if (L->histCount > 0 && L->histKind[0] == kind && L->histAge[0] < 30) { /* merge quick repeats */
-        L->histPts[0] = clamp_i(L->histPts[0] + pts, 0, OD_MAX_SCORE);
+        L->histPts[0] = (pts > OD_MAX_SCORE - L->histPts[0]) ? OD_MAX_SCORE : L->histPts[0] + pts;
         L->histN[0]++;
         L->histAge[0] = 0;
         L->histChips[0] = chips;
@@ -731,18 +731,24 @@ void od_event_kills(OdRun* r, int n) {
                 }
             }
             add_points(r, &r->live.scoreCombat, pts);
-            if (od_has_mod(r, OD_MOD_DOUBLE_OR_NOTHING) && ++r->live.killsSinceDon >= 10) {
-                /* every 10th kill: gamble the whole current score */
+            if (od_has_mod(r, OD_MOD_DOUBLE_OR_NOTHING)) {
+                /* every kill: gamble the whole current score */
                 int roll = od_rand_range(r, 100);
-                r->live.killsSinceDon = 0;
-                if (roll < 25) {
+                if (roll == 0) {
+                    r->live.score = 0;
+                    r->live.scoreCombat = 0;
+                    r->live.scoreSkill = 0;
+                    r->live.scoreObjective = 0;
+                    od_pop(r, OD_POP_HOUSE, 0);
+                } else if (roll < 26) {
                     int gain = clamp_i(r->live.score, 0, OD_MAX_SCORE / 2);
                     add_points(r, &r->live.scoreCombat, gain);
                     od_pop(r, OD_POP_JACKPOT, 0);
-                } else if (roll < 35) {
-                    int loss = r->live.score / 2;
-                    r->live.score -= loss;
-                    r->live.scoreCombat -= (loss < r->live.scoreCombat) ? loss : r->live.scoreCombat;
+                } else if (roll < 36) {
+                    r->live.scoreCombat /= 2;
+                    r->live.scoreSkill /= 2;
+                    r->live.scoreObjective /= 2;
+                    r->live.score = r->live.scoreCombat + r->live.scoreSkill + r->live.scoreObjective;
                     od_pop(r, OD_POP_NOPE, 0);
                 }
             }

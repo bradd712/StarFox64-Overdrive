@@ -1321,6 +1321,11 @@ void od_ui_hud_update(void) {
                 sPopCol = fx_col(0x3DDC97);
                 od_ui_fx_flash(0x3DDC97, 10);
                 break;
+            case OD_POP_HOUSE:
+                od_cat(sPopText, BUF, "THE HOUSE ALWAYS WINS");
+                sPopCol = fx_col(0xFF2A2A);
+                od_ui_fx_flash(0xFF2A2A, 24);
+                break;
             case OD_POP_NOPE:
                 od_cat(sPopText, BUF, "NOPE!");
                 sPopCol = fx_col(0xFF5A5A);
