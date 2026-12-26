@@ -730,17 +730,22 @@ void od_event_kills(OdRun* r, int n) {
                         break;
                 }
             }
-            if (od_has_mod(r, OD_MOD_DOUBLE_OR_NOTHING)) {
+            add_points(r, &r->live.scoreCombat, pts);
+            if (od_has_mod(r, OD_MOD_DOUBLE_OR_NOTHING) && ++r->live.killsSinceDon >= 10) {
+                /* every 10th kill: gamble the whole current score */
                 int roll = od_rand_range(r, 100);
+                r->live.killsSinceDon = 0;
                 if (roll < 25) {
-                    pts = clamp_i(pts, 0, OD_MAX_SCORE / 2) * 2;
+                    int gain = clamp_i(r->live.score, 0, OD_MAX_SCORE / 2);
+                    add_points(r, &r->live.scoreCombat, gain);
                     od_pop(r, OD_POP_JACKPOT, 0);
                 } else if (roll < 35) {
-                    pts /= 2;
+                    int loss = r->live.score / 2;
+                    r->live.score -= loss;
+                    r->live.scoreCombat -= (loss < r->live.scoreCombat) ? loss : r->live.scoreCombat;
                     od_pop(r, OD_POP_NOPE, 0);
                 }
             }
-            add_points(r, &r->live.scoreCombat, pts);
             if (ab_live(r) != 0 && ab_live(r)->deadEye) {
                 r->live.abAccum = clamp_i(r->live.abAccum + clamp_i(pts, 0, OD_MAX_SCORE / 8), 0, OD_MAX_SCORE / 2);
             }

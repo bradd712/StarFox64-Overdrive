@@ -49,7 +49,7 @@ static int sFxFlashLeft, sFxFlashMax, sFxRingLeft[2], sFxRingMax[2], sFxRingIn[2
 static RecompuiColor sFxFlashCol, sFxRingCol[2];
 static int sFxRingNext;
 
-/* popup (JACK POT!, x2, N KILLS BONUS ...) and the ability duration bar */
+/* popup (JACKPOT!, x2, N KILLS BONUS ...) and the ability duration bar */
 static RecompuiResource sHudPop, sHudPopTxt, sHudBarTrack, sHudBarFill, sHudTag, sHudSeg[5];
 static int sSegSeen = -1;     /* last lit-segment count (to announce MAXIMUM CHARGE / NOVA READY once) */
 static int sTagSig = -1;
@@ -1317,7 +1317,7 @@ void od_ui_hud_update(void) {
         od_cat_int(nb, BUF, r->live.popVal);
         switch (r->live.popKind) {
             case OD_POP_JACKPOT:
-                od_cat(sPopText, BUF, "JACK POT!");
+                od_cat(sPopText, BUF, "JACKPOT!");
                 sPopCol = fx_col(0x3DDC97);
                 od_ui_fx_flash(0x3DDC97, 10);
                 break;

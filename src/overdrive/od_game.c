@@ -709,6 +709,10 @@ RECOMP_HOOK_RETURN("Game_Update") void od_on_game_update_post(void) {
         /* Boost & Engine upgrades work on the boost meter (0 = full energy, 90 = exhausted) */
         if (pl->boostMeter > sPrevBoostMeter + 0.01f) {
             od_event_boost(&gOdRun); /* the meter only fills up while boosting or braking */
+        } else if (od_has_mod(&gOdRun, OD_MOD_INFINITE_BOOST) && gInputHold != NULL &&
+                   (gInputHold->button & gBoostButton[0]) && !(gInputHold->button & gBrakeButton[0]) &&
+                   pl->state != PLAYERSTATE_U_TURN) {
+            od_event_boost(&gOdRun); /* Infinite Boost keeps the meter at 0, so read the boost button instead */
         }
         if (od_take_boost(&gOdRun)) {
             pl->boostMeter = 0.0f;

@@ -606,6 +606,13 @@ static void test_pops(void) {
     begin(&r, &m, 61); r.mod[0] = OD_MOD_DOUBLE_OR_NOTHING; seq = r.live.popSeq;
     for (i = 0; i < 60; i++) { od_event_kills(&r, 1); if (r.live.popKind == OD_POP_JACKPOT || r.live.popKind == OD_POP_NOPE) seen = 1; }
     CHECK(seen && r.live.popSeq != seq, "double or nothing popups");
+    begin(&r, &m, 65); r.mod[0] = OD_MOD_DOUBLE_OR_NOTHING; seen = 0;
+    for (i = 0; i < 400; i++) {
+        int before = r.live.score, k = r.live.killsSinceDon;
+        od_event_kills(&r, 1);
+        if (r.live.popKind == OD_POP_JACKPOT && r.live.killsSinceDon == 0 && k == 9 && r.live.popSeq != seen) { CHECK(r.live.score >= before * 2 - r.live.lastPoints || r.live.score > before, "jackpot raises score"); seen = r.live.popSeq; }
+    }
+    CHECK(seen != 0, "jackpot fired");
     begin(&r, &m, 62); r.active = OD_AB_HIGH_ROLLER; r.live.abCharges = 9; CHECK(od_activate_ability(&r), "activate");
     od_event_kills(&r, 1); CHECK((r.live.popKind == OD_POP_ROLL_X2 || r.live.popKind == OD_POP_ROLL_HALF) && r.live.popVal == 9, "high roller counts down");
     begin(&r, &m, 63); r.active = OD_AB_EMERGENCY_EXTRACTION; r.live.abCharges = 1; od_activate_ability(&r); CHECK(r.live.popKind == OD_POP_SHIELD && r.live.popVal == 100, "extraction popup");

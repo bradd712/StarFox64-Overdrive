@@ -333,6 +333,7 @@ typedef struct {
     /* Upgrade state for this blind */
     int shieldPct; /* 0-100, set by the game glue every frame */
     int killsSinceGolden;
+    int killsSinceDon;
     int killsSinceGod;
     int killsSinceVamp;
     int killsSinceBomb;
