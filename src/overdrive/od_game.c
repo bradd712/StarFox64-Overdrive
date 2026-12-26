@@ -334,7 +334,11 @@ static void apply_action(int act, int arg) {
             break;
     }
     if (ui_sig() != before) {
-        sUiDirty = 1;
+        if ((act == OD_ACT_DEBUG_GIVE || act == OD_ACT_DEBUG_REMOVE) && sShownScreen == OD_SCREEN_DEBUG && !sUiDirty) {
+            od_ui_debug_refresh(); /* only the loadout changed: restyle it instead of rebuilding the screen */
+        } else {
+            sUiDirty = 1;
+        }
     }
 }
 

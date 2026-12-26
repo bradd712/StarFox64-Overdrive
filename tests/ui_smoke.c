@@ -84,6 +84,25 @@ int main(void) {
             od_ui_show_screen(OD_SCREEN_OVER);
         }
     }
+    { /* long debug-shop session: thousands of gives, removes, page flips and rebuilds with random navigation */
+        unsigned int rng = 777u; int k;
+        gOdRun.debug = 1;
+        for (k = 0; k < 20000; k++) {
+            rng = rng * 1664525u + 1013904223u;
+            gOdDebugTab = (int) ((rng >> 8) & 3);
+            gOdDebugPage = (int) ((rng >> 12) % 4);
+            od_debug_give(&gOdRun, 1 + (int) ((rng >> 16) % 4), 1 + (int) ((rng >> 20) % 8));
+            od_ui_show_screen(OD_SCREEN_DEBUG);
+            od_debug_give(&gOdRun, 1 + (int) ((rng >> 4) % 4), 1 + (int) ((rng >> 9) % 6));
+            od_ui_debug_refresh();
+            od_debug_remove(&gOdRun, (int) ((rng >> 6) % 4), (int) ((rng >> 10) % 4));
+            od_ui_debug_refresh();
+            od_ui_nav((rng & 1) ? 1 : -1);
+            od_ui_poll_hover();
+            od_ui_confirm();
+            if ((k % 7) == 0) od_ui_show_screen(OD_SCREEN_SHOP);
+        }
+    }
     printf("ui smoke ok: %d calls, %d text sets, longest %d\n", g_calls, notes, longest);
     return 0;
 }
