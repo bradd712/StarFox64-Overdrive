@@ -83,6 +83,26 @@ typedef enum {
     OD_EQ_REACTIVE_PLATING,
     OD_EQ_STOCK_ENGINE,
     OD_EQ_AFTERBURNER,
+    /* laser */
+    OD_EQ_PLASMA_REPEATER,
+    OD_EQ_RAIL_ACCELERATOR,
+    OD_EQ_TWIN_NOVA,
+    OD_EQ_ANDROSS_PROTOTYPE,
+    /* bomb */
+    OD_EQ_SEEKER_PAYLOAD,
+    OD_EQ_EMP_WARHEAD,
+    OD_EQ_MIRV_LAUNCHER,
+    OD_EQ_PLANET_BUSTER,
+    /* hull */
+    OD_EQ_PHASE_SHIELD,
+    OD_EQ_KINETIC_CONVERTER,
+    OD_EQ_REFLECTIVE_ARMOR,
+    OD_EQ_BIO_ARMOR,
+    /* engine */
+    OD_EQ_VECTOR_THRUSTERS,
+    OD_EQ_WARP_CAPACITOR,
+    OD_EQ_TACHYON_DRIVE,
+    OD_EQ_GREAT_FOX_ENGINE,
     OD_EQ_COUNT
 } OdEquipId;
 
@@ -133,6 +153,11 @@ typedef enum {
     /* legendary */
     OD_PS_ROB_OVERRIDE,
     OD_PS_ANDROSS_BARGAIN,
+    OD_PS_PEPPYS_WISDOM,
+    OD_PS_SLIPPYS_WORKSHOP,
+    OD_PS_WOLFS_RIVALRY,
+    OD_PS_STAR_WOLF_CONTRACT,
+    OD_PS_GREAT_FOX_SUPPORT,
     OD_PS_COUNT
 } OdPassiveId;
 
@@ -168,6 +193,11 @@ typedef enum {
     /* boost & engine */
     OD_MOD_RAPID_RECHARGE,
     OD_MOD_INFINITE_BOOST,
+    /* tech */
+    OD_MOD_BLACK_HOLE,
+    OD_MOD_RESEARCH_GRANT,
+    OD_MOD_VENOMIAN_TECH,
+    OD_MOD_ANDROSS_FORMULA,
     OD_MOD_COUNT
 } OdModId;
 
@@ -304,6 +334,13 @@ typedef struct {
     int bombReq; /* bombs the glue should add */
     int emergencyUsed;
     int phoenixUsed;
+    int empLeft;       /* EMP Warhead: ticks of combo protection left */
+    int gfLeft;        /* Great Fox Experimental Engine: ticks of Overdrive left */
+    int cleanKills;    /* Tachyon Drive: kills since the last hit */
+    int boostTicks;    /* Vector Thrusters: ticks spent boosting */
+    int boostReq;      /* Warp Capacitor: ask the glue to refill the boost meter */
+    int reflectStored; /* Reflective Armor: hits waiting to be reflected */
+    int livesLost;     /* revives used this blind (Peppy's Wisdom) */
 
     /* Active Ability state for this blind (all in 30 Hz ticks) */
     int abLeft;     /* effect time left */
@@ -339,6 +376,7 @@ typedef struct {
     int contract;     /* Cornerian Contract */
     int mods;         /* Credit Magnet, Scrap Collector, Boss Bounty */
     int bargainEquip; /* equipment id levelled up by Andross's Bargain (0 = none) */
+    int supportEquip; /* equipment id levelled up by Great Fox Support (0 = none) */
     int total;
 } OdCashout;
 
@@ -366,6 +404,8 @@ typedef struct {
     int astroX;                       /* Astro Surveyor, x100 */
     int expX;                         /* Experimental Engine, x100 */
     int campfireX;                    /* Afterburner Core, x100 */
+    int workshopBonus;                /* Slippy's Workshop: permanent chips per kill */
+    int venomX100;                    /* Venomian Technology: permanent Mult (x100) */
     int momentumStreak;
     int laserUse[OD_EQ_COUNT];
     int visited;     /* bitmask of stages already played this run */
@@ -478,6 +518,8 @@ int od_damage_scale_pct(const OdRun* r);        /* Reinforced Wings */
 int od_mercy_bonus(const OdRun* r);             /* Quick Recovery */
 int od_take_heal(OdRun* r);
 int od_take_bombs(OdRun* r);
+int od_take_boost(OdRun* r);   /* 1 once when the glue should refill the boost meter */
+void od_event_boost(OdRun* r); /* called every tick the Arwing is boosting */
 int od_try_last_stand(OdRun* r);          /* 1 = the Arwing is saved (card consumed) */
 int od_max_shield_penalty(const OdRun* r); /* Reinforced Hull */
 void od_event_tick(OdRun* r);

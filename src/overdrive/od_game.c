@@ -59,7 +59,8 @@ static int sInputLock;
 int gOdDebugTab = -1;
 int gOdDebugPage;
 static int sKonamiIdx;
-static int sMenuFrame, sLastBuildFrame;
+static f32 sPrevBoostMeter;
+static int sMenuFrame, sLastBuildFrame, sBuildCount;
 static int sStateAge, sPrevGameState = -1; /* frames since the game state last changed */
 static int sPrevDUp; /* D-Pad Up edge detection for the Active Ability */
 
@@ -216,7 +217,43 @@ static void begin_stage(int level) {
     sBgmFixPending = 1;
 }
 
+/* A cheap fingerprint of everything the menus draw. A press that changes none of it (a refused buy, a debug give into a
+ * full slot, a repeated click) does not need the whole screen rebuilt, and every rebuild creates and destroys a few
+ * hundred UI elements in the host. */
+static unsigned int ui_sig(void) {
+    unsigned int h = 2166136261u;
+    int i;
+#define MIX(v) (h = (h ^ (unsigned int) (v)) * 16777619u)
+    MIX(gOdRun.phase);
+    MIX(gOdRun.current);
+    MIX(gOdRun.ante);
+    MIX(gOdRun.credits);
+    MIX(gOdRun.rerollCost);
+    MIX(gOdRun.active);
+    MIX(gOdRun.debug);
+    MIX(sMode);
+    MIX(gOdDebugTab);
+    MIX(gOdDebugPage);
+    for (i = 0; i < OD_EQUIP_SLOTS; i++) {
+        MIX(gOdRun.equip[i].id);
+        MIX(gOdRun.equip[i].level);
+    }
+    for (i = 0; i < OD_PASSIVE_SLOTS; i++) {
+        MIX(gOdRun.passive[i]);
+    }
+    for (i = 0; i < OD_MOD_SLOTS; i++) {
+        MIX(gOdRun.mod[i]);
+    }
+    for (i = 0; i < OD_SHOP_SIZE; i++) {
+        MIX(gOdRun.shop[i].id);
+        MIX(gOdRun.shop[i].sold);
+    }
+#undef MIX
+    return h;
+}
+
 static void apply_action(int act, int arg) {
+    unsigned int before = ui_sig();
     int level;
     recomp_printf("[Overdrive] action %d arg %d (phase %d, blind %d, ante %d)\n", act, arg, gOdRun.phase, gOdRun.current,
                   gOdRun.ante);
@@ -296,7 +333,9 @@ static void apply_action(int act, int arg) {
         default:
             break;
     }
-    sUiDirty = 1;
+    if (ui_sig() != before) {
+        sUiDirty = 1;
+    }
 }
 
 static int wanted_screen(void) {
@@ -396,7 +435,7 @@ RECOMP_HOOK("Game_Update") void od_on_game_update_pre(void) {
         }
         recomp_printf("[Overdrive] building screen %d\n", want);
         od_ui_show_screen(want);
-        recomp_printf("[Overdrive] screen %d ready\n", want);
+        recomp_printf("[Overdrive] screen %d ready (build #%d)\n", want, ++sBuildCount);
         sShownScreen = want;
         sUiDirty = 0;
     }
@@ -668,6 +707,13 @@ RECOMP_HOOK_RETURN("Game_Update") void od_on_game_update_post(void) {
             sLastBombs = gBombCount[0]; /* a free bomb is not a bomb being used */
         }
         /* Boost & Engine upgrades work on the boost meter (0 = full energy, 90 = exhausted) */
+        if (pl->boostMeter > sPrevBoostMeter + 0.01f) {
+            od_event_boost(&gOdRun); /* the meter only fills up while boosting or braking */
+        }
+        if (od_take_boost(&gOdRun)) {
+            pl->boostMeter = 0.0f;
+            pl->boostCooldown = false;
+        }
         if (od_has_mod(&gOdRun, OD_MOD_INFINITE_BOOST)) {
             pl->boostMeter = 0.0f;
             pl->boostCooldown = false;
@@ -677,6 +723,7 @@ RECOMP_HOOK_RETURN("Game_Update") void od_on_game_update_post(void) {
                 pl->boostMeter = 0.0f;
             }
         }
+        sPrevBoostMeter = pl->boostMeter;
         /* Reinforced Hull lowers the ceiling; clamp to it */
         if (pl->shields > maxSh) {
             pl->shields = maxSh;

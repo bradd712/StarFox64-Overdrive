@@ -492,9 +492,118 @@ static void test_no_unlocks(void) {
     CHECK(n, "hyper/arc offered at ante 1");
 }
 
+
+/* ---- patch content: 16 equipment, 5 Flight Cards, 4 Upgrades ---- */
+static void begin(OdRun* r, OdMeta* m, unsigned seed) {
+    int level;
+    od_meta_init(m); od_run_start(r, m, seed);
+    r->phase = OD_PHASE_BLIND_SELECT; od_select_blind(r, &level);
+}
+static void equip(OdRun* r, int id, int lv) { const OdEquipDef* d = od_equip_def(id); r->equip[d->slot].id = id; r->equip[d->slot].level = lv; }
+
+static void test_new_content(void) {
+    OdRun r; OdMeta m; int i, a, b, lv;
+    /* every table row sits at its own id, and names/abbreviations fit */
+    for (i = 1; i < OD_EQ_COUNT; i++) CHECK(od_equip_def(i)->id == i && od_equip_def(i)->maxLevel >= 3, "equip row %d", i);
+    for (i = 1; i < OD_PS_COUNT; i++) CHECK(od_passive_def(i)->id == i, "passive row %d", i);
+    for (i = 1; i < OD_MOD_COUNT; i++) CHECK(od_mod_def(i)->id == i, "mod row %d", i);
+
+    /* laser: Plasma Repeater pays more on every 4th combo kill; Nova on formations */
+    begin(&r, &m, 31); equip(&r, OD_EQ_PLASMA_REPEATER, 1);
+    od_event_kills(&r, 1); od_event_kills(&r, 1); od_event_kills(&r, 1); a = r.live.score; od_event_kills(&r, 1); b = r.live.score - a;
+    begin(&r, &m, 31); od_event_kills(&r, 1); od_event_kills(&r, 1); od_event_kills(&r, 1); a = r.live.score; od_event_kills(&r, 1);
+    CHECK(b > r.live.score - a, "plasma 4th kill pays more (%d vs %d)", b, r.live.score - a);
+    begin(&r, &m, 32); equip(&r, OD_EQ_TWIN_NOVA, 2); od_event_kills(&r, 3); a = r.live.score;
+    begin(&r, &m, 32); od_event_kills(&r, 3);
+    CHECK(a > r.live.score, "nova formation bonus");
+    begin(&r, &m, 33); equip(&r, OD_EQ_RAIL_ACCELERATOR, 1);
+    for (i = 0; i < 9; i++) od_event_kills(&r, 1);
+    a = r.live.score; od_event_kills(&r, 1); b = r.live.score - a;
+    begin(&r, &m, 33); for (i = 0; i < 9; i++) od_event_kills(&r, 1); a = r.live.score; od_event_kills(&r, 1);
+    CHECK(b > r.live.score - a, "rail accelerator 10th kill (%d vs %d)", b, r.live.score - a);
+    begin(&r, &m, 34); equip(&r, OD_EQ_ANDROSS_PROTOTYPE, 1); a = r.live.score;
+    for (i = 0; i < 26 * OD_TICKS_PER_SEC; i++) od_event_tick(&r);
+    CHECK(r.live.scoreSkill > 0 && od_wanted_laser(&r) == 2, "andross prototype blast");
+
+    /* bombs: every bomb equipment starts with 2 + level bombs */
+    begin(&r, &m, 35);
+    for (i = OD_EQ_SEEKER_PAYLOAD; i <= OD_EQ_PLANET_BUSTER; i++) { equip(&r, i, 2); CHECK(od_start_bombs(&r) == 4, "bombs %d", i); }
+    equip(&r, OD_EQ_SEEKER_PAYLOAD, 1); od_event_kills(&r, 1); a = r.live.flatMultX100; od_event_bomb_used(&r); od_event_kills(&r, 1);
+    CHECK(r.live.flatMultX100 == a + 30, "seeker mult");
+    equip(&r, OD_EQ_PLANET_BUSTER, 2); a = r.live.flatMultX100; od_event_bomb_used(&r);
+    CHECK(r.live.flatMultX100 == a + 100, "planet buster");
+    equip(&r, OD_EQ_EMP_WARHEAD, 1); r.live.combo = 20; od_event_bomb_used(&r); od_event_damage(&r);
+    CHECK(r.live.combo == 20, "emp protects the combo");
+    for (i = 0; i < 5 * OD_TICKS_PER_SEC; i++) od_event_tick(&r);
+    r.live.combo = 20; od_event_damage(&r);
+    CHECK(r.live.combo == 10, "emp wears off");
+
+    /* hull */
+    begin(&r, &m, 36); equip(&r, OD_EQ_KINETIC_CONVERTER, 1); a = r.live.score; od_event_damage(&r);
+    CHECK(r.live.score > a, "kinetic converter pays on hit");
+    equip(&r, OD_EQ_PHASE_SHIELD, 1); a = r.live.flatMultX100;
+    for (i = 0; i < 7 * OD_TICKS_PER_SEC; i++) od_event_tick(&r);
+    CHECK(r.live.flatMultX100 > a, "phase shield mult");
+    begin(&r, &m, 37); equip(&r, OD_EQ_REFLECTIVE_ARMOR, 1); od_event_damage(&r); od_event_damage(&r); a = r.live.score;
+    for (i = 0; i < 8 * OD_TICKS_PER_SEC; i++) od_event_tick(&r);
+    CHECK(r.live.score > a && r.live.reflectStored == 0, "reflective armor");
+    begin(&r, &m, 38); equip(&r, OD_EQ_BIO_ARMOR, 1); od_event_kills(&r, 10);
+    CHECK(od_take_heal(&r) == 8, "bio armor heal");
+
+    /* engine */
+    begin(&r, &m, 39); equip(&r, OD_EQ_VECTOR_THRUSTERS, 1); a = r.live.flatMultX100;
+    for (i = 0; i < 2 * OD_TICKS_PER_SEC; i++) od_event_boost(&r);
+    CHECK(r.live.flatMultX100 == a + 15, "vector thrusters");
+    begin(&r, &m, 40); equip(&r, OD_EQ_WARP_CAPACITOR, 1);
+    for (i = 0; i < 23 * OD_TICKS_PER_SEC; i++) od_event_tick(&r);
+    CHECK(od_take_boost(&r) == 1 && od_take_boost(&r) == 0, "warp capacitor");
+    begin(&r, &m, 41); equip(&r, OD_EQ_TACHYON_DRIVE, 1); a = od_hud_mult_x100(&r); od_event_kills(&r, 5); b = od_hud_mult_x100(&r);
+    od_event_damage(&r); od_event_tick(&r);
+    CHECK(b > a && od_hud_mult_x100(&r) < b, "tachyon grows and resets on a hit");
+    begin(&r, &m, 42); equip(&r, OD_EQ_GREAT_FOX_ENGINE, 1);
+    for (i = 0; i < 29 * OD_TICKS_PER_SEC; i++) od_event_tick(&r);
+    CHECK(r.live.gfLeft > 0, "great fox overdrive starts");
+    a = r.live.score; od_event_kills(&r, 1); b = r.live.score - a;
+    begin(&r, &m, 42); a = r.live.score; od_event_kills(&r, 1);
+    CHECK(b >= 2 * (r.live.score - a), "overdrive doubles kills");
+
+    /* Flight Cards */
+    begin(&r, &m, 43); r.passive[0] = OD_PS_WOLFS_RIVALRY; a = od_hud_mult_x100(&r); r.live.combo = 25; b = od_hud_mult_x100(&r);
+    begin(&r, &m, 43); r.live.combo = 25; CHECK(b > od_hud_mult_x100(&r), "wolf's rivalry at combo 25");
+    begin(&r, &m, 44); r.passive[0] = OD_PS_SLIPPYS_WORKSHOP; a = od_hud_chips(&r);
+    r.phase = OD_PHASE_SHOP; r.credits = 1000; equip(&r, OD_EQ_BASIC_LASER, 1);
+    r.shop[0].id = OD_EQ_BASIC_LASER; r.shop[0].isPassive = r.shop[0].isMod = r.shop[0].isActive = 0; r.shop[0].sold = 0;
+    CHECK(od_shop_buy(&r, 0) && od_hud_chips(&r) > a + 10, "slippy's workshop");
+    begin(&r, &m, 45); r.passive[0] = OD_PS_STAR_WOLF_CONTRACT; r.passive[1] = OD_PS_PEPPYS_WISDOM; r.live.kills = 0;
+    od_event_kills(&r, 80); r.live.score = r.target[r.current] + 5; a = r.credits;
+    od_stage_end(&r, &m, 1);
+    CHECK(r.cash.contract == 2 && r.cash.mods >= 3 && r.credits > a, "star wolf + peppy payouts");
+    begin(&r, &m, 46); r.passive[0] = OD_PS_GREAT_FOX_SUPPORT; equip(&r, OD_EQ_BASIC_LASER, 1); r.blindsCleared = 2;
+    r.live.score = r.target[r.current] + 5; od_stage_end(&r, &m, 1);
+    CHECK(r.equip[OD_SLOT_LASER].level == 2 && r.cash.supportEquip == OD_EQ_BASIC_LASER, "great fox support upgrade");
+
+    /* Upgrades */
+    begin(&r, &m, 47); a = od_hud_mult_x100(&r); r.mod[0] = OD_MOD_BLACK_HOLE; r.live.kills = 100; b = od_hud_mult_x100(&r);
+    CHECK(b == a + 400, "black hole %d", b - a);
+    begin(&r, &m, 48); r.phase = OD_PHASE_SHOP; { OdShopItem it; it.isPassive = it.isMod = it.isActive = 0; it.id = OD_EQ_TWIN_LENS; it.sold = 0;
+      a = od_shop_item_price(&r, &it); r.mod[0] = OD_MOD_RESEARCH_GRANT; CHECK(od_shop_item_price(&r, &it) < a, "research grant"); }
+    begin(&r, &m, 49); r.mod[0] = OD_MOD_VENOMIAN_TECH; r.current = 2; r.live.score = r.target[2] + 5; a = od_hud_mult_x100(&r);
+    od_stage_end(&r, &m, 1); CHECK(r.venomX100 == 40 && od_hud_mult_x100(&r) == a + 40, "venomian tech permanent mult");
+    begin(&r, &m, 50); equip(&r, OD_EQ_TWIN_LENS, 3); a = od_hud_chips(&r); r.mod[0] = OD_MOD_ANDROSS_FORMULA;
+    CHECK(od_hud_chips(&r) > a, "andross formula");
+
+    /* validation and clamping with everything at once */
+    begin(&r, &m, 51);
+    for (i = OD_EQ_PLASMA_REPEATER; i < OD_EQ_COUNT; i++) equip(&r, i, od_equip_def(i)->maxLevel);
+    for (i = 0; i < OD_MOD_SLOTS; i++) r.mod[i] = OD_MOD_BLACK_HOLE + i;
+    for (i = 0; i < OD_PASSIVE_SLOTS; i++) r.passive[i] = OD_PS_PEPPYS_WISDOM + (i % 5);
+    for (lv = 0; lv < 400; lv++) { od_event_kills(&r, 1 + lv % 4); if (lv % 13 == 0) od_event_damage(&r); if (lv % 17 == 0) od_event_bomb_used(&r); for (i = 0; i < 30; i++) { od_event_tick(&r); od_event_boost(&r); } }
+    CHECK(r.live.score >= 0 && r.live.score <= 2000000000 && od_hud_mult_x100(&r) <= 1000000 && od_run_validate(&r) >= 0, "everything stacked stays in range");
+}
+
 int main(void) {
     unsigned s; int hist[40] = {0}, i;
-    test_util(); test_targets(); test_shop_rules(); test_scoring(); test_cards(); test_mods(); test_abilities(); test_history(); test_no_unlocks();
+    test_util(); test_targets(); test_shop_rules(); test_scoring(); test_cards(); test_mods(); test_abilities(); test_history(); test_no_unlocks(); test_scoring_consistency(); test_debug_mode(); test_shop_fuzz(); test_fit_font(); test_all_abilities(); test_new_content();
     for (s = 1; s <= 400; s++) { int a = sim_run(s * 2654435761u, 2 + (int) (s % 6) * 2, 0); hist[a < 39 ? a : 39]++; }
     printf("ante reached histogram:"); for (i = 1; i < 40; i++) if (hist[i]) printf(" %d:%d", i, hist[i]); printf("\n");
     sim_run(1, 6, 1); sim_run(2, 10, 1);

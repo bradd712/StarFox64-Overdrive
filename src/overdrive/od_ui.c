@@ -444,6 +444,12 @@ static void build_cashout(RecompuiContext c, RecompuiResource body) {
             od_cat_int(b, BUF, cash->total);
             text(c, r, b, 26, &COL_GOLD);
         }
+        if (cash->supportEquip > 0) {
+            b[0] = 0;
+            od_cat(b, BUF, "Great Fox Support: free level for ");
+            od_cat(b, BUF, od_equip_def(cash->supportEquip)->name);
+            text(c, panel, b, 14, &COL_GREEN);
+        }
         if (cash->bargainEquip > 0) {
             b[0] = 0;
             od_cat(b, BUF, "Andross's Bargain: free level for ");

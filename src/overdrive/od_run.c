@@ -269,6 +269,11 @@ int od_combo_window(const OdRun* r) {
 #define OD_CARD_MULT_PCT 100
 
 /* m * pct / 100 without overflow or 64-bit maths. */
+/* Andross's Secret Formula: equipment chip bonuses are 50% stronger */
+static int eq_scale(const OdRun* r, int v) {
+    return od_has_mod(r, OD_MOD_ANDROSS_FORMULA) ? (v * 3) / 2 : v;
+}
+
 static int mulx(int m, int pct) {
     int v = (m / 100) * pct + ((m % 100) * pct) / 100;
     return clamp_i(v, 100, OD_MAX_MULT_X100);
@@ -377,7 +382,21 @@ static int calc_mult(const OdRun* r, int extra) {
     if (L->formationKills >= need) {
         add += 1000 * od_passive_count(r, OD_PS_TARGET_SPECIALIST);
     }
+    c = od_passive_count(r, OD_PS_WOLFS_RIVALRY);
+    if (c > 0) {
+        add += c * 500 * ((L->combo >= 20) + (L->combo >= 40) + (L->combo >= 60));
+    }
     add = (add / 100) * OD_CARD_MULT_PCT;
+    c = od_equip_level(r, OD_EQ_TACHYON_DRIVE);
+    if (c > 0) {
+        add += clamp_i(L->cleanKills, 0, 100) * 8 * c;
+    }
+    if (od_has_mod(r, OD_MOD_BLACK_HOLE)) {
+        add += clamp_i(L->kills, 0, 400) * 4;
+    }
+    if (od_has_mod(r, OD_MOD_VENOMIAN_TECH)) {
+        add += clamp_i(r->venomX100, 0, 3000);
+    }
 
     if (L->abPerfect > 0 && L->abLeft > 0 && r->active == OD_AB_PERFECT_RUN) {
         add += clamp_i((L->abPerfect / OD_TICKS_PER_SEC) * 50, 0, 600);
@@ -468,10 +487,11 @@ int od_hud_mult_x100(const OdRun* r) {
 int od_hud_chips(const OdRun* r) {
     int c = 10;
     int afterburnerSteps = r->live.stageTicks / (10 * OD_TICKS_PER_SEC);
-    c += 2 * od_equip_level(r, OD_EQ_BASIC_LASER);
-    c += 4 * od_equip_level(r, OD_EQ_TWIN_LENS);
-    c += 6 * od_equip_level(r, OD_EQ_HYPER_CORE);
-    c += od_equip_level(r, OD_EQ_AFTERBURNER) * afterburnerSteps;
+    c += eq_scale(r, 2 * od_equip_level(r, OD_EQ_BASIC_LASER) + 4 * od_equip_level(r, OD_EQ_TWIN_LENS) +
+                         6 * od_equip_level(r, OD_EQ_HYPER_CORE) + od_equip_level(r, OD_EQ_AFTERBURNER) * afterburnerSteps);
+    if (od_has_passive(r, OD_PS_SLIPPYS_WORKSHOP)) {
+        c += r->workshopBonus;
+    }
     if (od_has_passive(r, OD_PS_ACE_PILOT) && r->live.damageTaken == 0) {
         c += 3;
     }
@@ -624,12 +644,27 @@ void od_event_kills(OdRun* r, int n) {
             r->live.killsSinceArc++;
             if (r->live.killsSinceArc >= 5) {
                 r->live.killsSinceArc = 0;
-                chips += 25 * arc;
+                chips += eq_scale(r, 25 * arc);
             }
         }
         if (bombKill) {
-            chips += 3 * od_equip_level(r, OD_EQ_CLUSTER_BOMB);
+            chips += eq_scale(r, 3 * od_equip_level(r, OD_EQ_CLUSTER_BOMB));
         }
+        if (od_equip_level(r, OD_EQ_PLASMA_REPEATER) > 0 && r->live.combo % 4 == 0) {
+            chips += eq_scale(r, 12 * od_equip_level(r, OD_EQ_PLASMA_REPEATER));
+        }
+        if (od_equip_level(r, OD_EQ_TWIN_NOVA) > 0 && r->live.formationKills >= 2) {
+            chips += eq_scale(r, 8 * od_equip_level(r, OD_EQ_TWIN_NOVA));
+        }
+        if (bombKill && od_equip_level(r, OD_EQ_SEEKER_PAYLOAD) > 0) {
+            int sk = od_equip_level(r, OD_EQ_SEEKER_PAYLOAD);
+            r->live.flatMultX100 = clamp_i(r->live.flatMultX100 + 30 * sk, 0, OD_MAX_MULT_X100 / 2);
+            r->live.comboTimer = clamp_i(r->live.comboTimer + 15 * sk, 0, od_combo_window(r) * 2);
+        }
+        if (od_equip_level(r, OD_EQ_BIO_ARMOR) > 0 && r->live.combo % 10 == 0) {
+            r->live.healReq = clamp_i(r->live.healReq + 4 + 4 * od_equip_level(r, OD_EQ_BIO_ARMOR), 0, 255);
+        }
+        r->live.cleanKills = clamp_i(r->live.cleanKills + 1, 0, 100000);
         if (od_has_passive(r, OD_PS_LUCKY_STAR) && od_rand_range(r, 5) == 0) {
             chips *= 2;
         }
@@ -640,6 +675,16 @@ void od_event_kills(OdRun* r, int n) {
             int pts = points_for(chips, calc_mult(r, extra));
             r->live.evChips = chips;
             r->live.evMult = calc_mult(r, extra);
+            if (rp == 0 && od_equip_level(r, OD_EQ_RAIL_ACCELERATOR) > 0 && r->live.kills % 10 == 0) {
+                pts = (clamp_i(pts, 0, OD_MAX_SCORE / 4) * (150 + 50 * od_equip_level(r, OD_EQ_RAIL_ACCELERATOR))) / 100;
+            }
+            if (r->live.gfLeft > 0) {
+                pts = clamp_i(pts, 0, OD_MAX_SCORE / 2) * 2;
+            }
+            if (bombKill && od_equip_level(r, OD_EQ_MIRV_LAUNCHER) > 0 && od_rand_range(r, 3) == 0) {
+                int ml = od_equip_level(r, OD_EQ_MIRV_LAUNCHER);
+                pts += (clamp_i(pts, 0, OD_MAX_SCORE / 8) * ml) / 2;
+            }
             if (rp == 0 && r->active == OD_AB_BOUNTY_HUNTER && r->live.abMark && !r->live.abWorld) {
                 r->live.abMark = 0;
                 pts = clamp_i(pts, 0, OD_MAX_SCORE / 3) * 3;
@@ -769,13 +814,27 @@ int od_event_damage(OdRun* r) {
     }
     r->live.damageTaken++;
     r->live.ticksSinceDamage = 0;
-    if (od_has_mod(r, OD_MOD_QUICK_RECOVERY)) {
+    r->live.cleanKills = 0;
+    if (r->live.empLeft > 0) {
+        /* EMP Warhead: the combo survives this hit */
+    } else if (od_has_mod(r, OD_MOD_QUICK_RECOVERY)) {
         r->live.combo = (r->live.combo / 4) * 3;
+        r->live.tierRun = 0;
+        r->live.lastTier = 0;
     } else {
         r->live.combo /= 2;
+        r->live.tierRun = 0;
+        r->live.lastTier = 0;
     }
-    r->live.tierRun = 0;
-    r->live.lastTier = 0;
+    if (od_equip_level(r, OD_EQ_KINETIC_CONVERTER) > 0) {
+        int before = r->live.score;
+        int pts = points_for(eq_scale(r, 40 * od_equip_level(r, OD_EQ_KINETIC_CONVERTER)), calc_mult(r, 0));
+        add_points(r, &r->live.scoreSkill, pts);
+        hist_push(r, OD_H_SKILL, r->live.score - before, eq_scale(r, 40 * od_equip_level(r, OD_EQ_KINETIC_CONVERTER)), calc_mult(r, 0));
+    }
+    if (od_equip_level(r, OD_EQ_REFLECTIVE_ARMOR) > 0) {
+        r->live.reflectStored = clamp_i(r->live.reflectStored + 1, 0, 10);
+    }
     plating = od_equip_level(r, OD_EQ_REACTIVE_PLATING);
     if (plating > 0) {
         r->live.flatMultX100 = clamp_i(r->live.flatMultX100 + 100 * plating, 0, OD_MAX_MULT_X100 / 2);
@@ -786,6 +845,13 @@ int od_event_damage(OdRun* r) {
 void od_event_bomb_used(OdRun* r) {
     if (r->phase == OD_PHASE_STAGE) {
         r->live.ticksSinceBomb = 0;
+        if (od_equip_level(r, OD_EQ_EMP_WARHEAD) > 0) {
+            r->live.empLeft = (3 + od_equip_level(r, OD_EQ_EMP_WARHEAD)) * OD_TICKS_PER_SEC;
+        }
+        if (od_equip_level(r, OD_EQ_PLANET_BUSTER) > 0) {
+            r->live.flatMultX100 =
+                clamp_i(r->live.flatMultX100 + 50 * od_equip_level(r, OD_EQ_PLANET_BUSTER), 0, OD_MAX_MULT_X100 / 2);
+        }
     }
 }
 
@@ -843,12 +909,14 @@ int od_try_revive(OdRun* r, int* shieldsOut) {
     }
     if (od_has_mod(r, OD_MOD_PHOENIX) && !r->live.phoenixUsed) {
         r->live.phoenixUsed = 1;
+        r->live.livesLost++;
         *shieldsOut = 128;
         return 1;
     }
     for (i = 0; i < OD_MOD_SLOTS; i++) {
         if (r->mod[i] == OD_MOD_EXTRA_LIFE) {
             r->mod[i] = OD_MOD_NONE;
+            r->live.livesLost++;
             *shieldsOut = 100;
             return 1;
         }
@@ -880,6 +948,23 @@ int od_take_bombs(OdRun* r) {
     return v;
 }
 
+int od_take_boost(OdRun* r) {
+    int v = r->live.boostReq;
+    r->live.boostReq = 0;
+    return v;
+}
+
+void od_event_boost(OdRun* r) {
+    int vt = od_equip_level(r, OD_EQ_VECTOR_THRUSTERS);
+    if (r->phase != OD_PHASE_STAGE || vt <= 0) {
+        return;
+    }
+    r->live.boostTicks++;
+    if (r->live.boostTicks % (2 * OD_TICKS_PER_SEC) == 0) {
+        r->live.flatMultX100 = clamp_i(r->live.flatMultX100 + 15 * vt, 0, OD_MAX_MULT_X100 / 2);
+    }
+}
+
 int od_max_shield_penalty(const OdRun* r) {
     return 64 * od_passive_count(r, OD_PS_REINFORCED_HULL);
 }
@@ -905,6 +990,36 @@ void od_event_tick(OdRun* r) {
     }
     if (od_has_mod(r, OD_MOD_INF_PAYLOAD) && r->live.stageTicks % (20 * OD_TICKS_PER_SEC) == 0) {
         r->live.bombReq = clamp_i(r->live.bombReq + 1, 0, 9);
+    }
+    if (r->live.empLeft > 0) {
+        r->live.empLeft--;
+    }
+    if (r->live.gfLeft > 0) {
+        r->live.gfLeft--;
+    }
+    {
+        int pl = od_equip_level(r, OD_EQ_PHASE_SHIELD);
+        int ap = od_equip_level(r, OD_EQ_ANDROSS_PROTOTYPE);
+        int rf = od_equip_level(r, OD_EQ_REFLECTIVE_ARMOR);
+        int wc = od_equip_level(r, OD_EQ_WARP_CAPACITOR);
+        int gf = od_equip_level(r, OD_EQ_GREAT_FOX_ENGINE);
+        int t = r->live.stageTicks;
+        if (pl > 0 && r->live.ticksSinceDamage > 0 && r->live.ticksSinceDamage % (3 * OD_TICKS_PER_SEC) == 0) {
+            r->live.flatMultX100 = clamp_i(r->live.flatMultX100 + 20 * pl, 0, OD_MAX_MULT_X100 / 2);
+        }
+        if (ap > 0 && t % (clamp_i(28 - 3 * ap, 10, 25) * OD_TICKS_PER_SEC) == 0) {
+            ab_pay(r, 2 + 2 * ap);
+        }
+        if (rf > 0 && t % (8 * OD_TICKS_PER_SEC) == 0 && r->live.reflectStored > 0) {
+            ab_pay(r, r->live.reflectStored * rf);
+            r->live.reflectStored = 0;
+        }
+        if (wc > 0 && t % (clamp_i(26 - 3 * wc, 8, 23) * OD_TICKS_PER_SEC) == 0) {
+            r->live.boostReq = 1;
+        }
+        if (gf > 0 && t % (clamp_i(32 - 3 * gf, 10, 29) * OD_TICKS_PER_SEC) == 0) {
+            r->live.gfLeft = (4 + gf) * OD_TICKS_PER_SEC;
+        }
     }
     if (r->live.ticksSinceKill > 45) {
         r->live.formationKills = 0;
@@ -1002,10 +1117,8 @@ int od_start_bombs(const OdRun* r) {
     if (!od_bombs_allowed(r)) {
         return 0;
     }
-    if (od_equip_level(r, OD_EQ_CLUSTER_BOMB) > 0) {
-        n = 2 + od_equip_level(r, OD_EQ_CLUSTER_BOMB);
-    } else if (od_equip_level(r, OD_EQ_BOMB_RACK) > 0) {
-        n = 2 + od_equip_level(r, OD_EQ_BOMB_RACK);
+    if (r->equip[OD_SLOT_BOMB].id != OD_EQ_NONE) {
+        n = 2 + r->equip[OD_SLOT_BOMB].level; /* Bomb Rack and every other bomb equipment */
     }
     return clamp_i(n, 0, 9);
 }
@@ -1015,10 +1128,11 @@ int od_wanted_laser(const OdRun* r) {
     if (boss_active(r, OD_BOSS_SINGLE_LASER)) {
         return 0;
     }
-    if (od_equip_level(r, OD_EQ_TWIN_LENS) > 0 || od_equip_level(r, OD_EQ_ARC_CANNON) > 0) {
+    if (od_equip_level(r, OD_EQ_TWIN_LENS) > 0 || od_equip_level(r, OD_EQ_ARC_CANNON) > 0 ||
+        od_equip_level(r, OD_EQ_PLASMA_REPEATER) > 0 || od_equip_level(r, OD_EQ_TWIN_NOVA) > 0) {
         l = 1;
     }
-    if (od_equip_level(r, OD_EQ_HYPER_CORE) > 0) {
+    if (od_equip_level(r, OD_EQ_HYPER_CORE) > 0 || od_equip_level(r, OD_EQ_ANDROSS_PROTOTYPE) > 0) {
         l = 2;
     }
     return l;
@@ -1159,7 +1273,9 @@ void od_stage_end(OdRun* r, OdMeta* m, int cleared) {
         c->interest = clamp_i(r->credits / 5, 0, 5);
         c->overflow = od_has_passive(r, OD_PS_OVERFLOW_VALVE) ? steps * 2 : steps;
         c->salvage = od_has_passive(r, OD_PS_SALVAGE_CONTRACT) ? 2 : 0;
-        c->contract = 4 * od_passive_count(r, OD_PS_CORNERIAN_CONTRACT);
+        c->contract = 4 * od_passive_count(r, OD_PS_CORNERIAN_CONTRACT) +
+                      clamp_i(L->kills / 40, 0, 8) * od_passive_count(r, OD_PS_STAR_WOLF_CONTRACT);
+        c->supportEquip = 0;
         c->bargainEquip = 0;
         c->mods = 0;
         if (od_has_mod(r, OD_MOD_CREDIT_MAGNET)) {
@@ -1170,6 +1286,9 @@ void od_stage_end(OdRun* r, OdMeta* m, int cleared) {
         }
         if (kind == OD_BLIND_BOSS && od_has_mod(r, OD_MOD_BOSS_BOUNTY)) {
             c->mods += 5;
+        }
+        if (L->livesLost == 0) {
+            c->mods += 3 * od_passive_count(r, OD_PS_PEPPYS_WISDOM);
         }
         c->total = c->reward + c->interest + c->overflow + c->salvage + c->contract + c->mods;
         r->credits += c->total;
@@ -1204,6 +1323,24 @@ void od_stage_end(OdRun* r, OdMeta* m, int cleared) {
         if (kind == OD_BLIND_BOSS) {
             r->campfireX = 0;
             r->bossesCleared++;
+            if (od_has_mod(r, OD_MOD_VENOMIAN_TECH)) {
+                r->venomX100 = clamp_i(r->venomX100 + 40, 0, 3000);
+            }
+        }
+        if (od_has_passive(r, OD_PS_GREAT_FOX_SUPPORT) && (r->blindsCleared + 1) % 3 == 0) {
+            int cand[OD_EQUIP_SLOTS];
+            int nc = 0;
+            for (i = 0; i < OD_EQUIP_SLOTS; i++) {
+                int id = r->equip[i].id;
+                if (is_shop_equip(id) && r->equip[i].level < od_equip_def(id)->maxLevel) {
+                    cand[nc++] = i;
+                }
+            }
+            if (nc > 0) {
+                int pick = cand[od_rand_range(r, nc)];
+                r->equip[pick].level++;
+                r->cash.supportEquip = r->equip[pick].id;
+            }
         }
         if (od_has_passive(r, OD_PS_ANDROSS_BARGAIN)) {
             int cand[OD_EQUIP_SLOTS];
@@ -1338,7 +1475,11 @@ int od_shop_item_price(const OdRun* r, const OdShopItem* it) {
         const OdEquipDef* d = od_equip_def(it->id);
         int level = od_equip_level(r, it->id);
         int base = od_rarity_base_price(d->rarity);
-        return level > 0 ? base + 2 * level : base;
+        base = level > 0 ? base + 2 * level : base;
+        if (od_has_mod(r, OD_MOD_RESEARCH_GRANT)) {
+            base = clamp_i((base * 3) / 4, 1, base);
+        }
+        return base;
     }
 }
 
@@ -1457,6 +1598,7 @@ int od_shop_buy(OdRun* r, int index) {
                 return 0;
             }
             e->level++;
+            r->workshopBonus = clamp_i(r->workshopBonus + 12 * od_passive_count(r, OD_PS_SLIPPYS_WORKSHOP), 0, 2000);
             r->astroX = clamp_i(r->astroX + 10 * od_passive_count(r, OD_PS_ASTRO_SURVEYOR), 0, 100000);
         } else {
             e->id = it->id;
