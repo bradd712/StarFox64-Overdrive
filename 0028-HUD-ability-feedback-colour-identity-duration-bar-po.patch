@@ -1,0 +1,495 @@
+From fd2af6435b78210ee133e6ab17c8d51bfaf56efa Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 23:15:07 -0500
+Subject: [PATCH] HUD ability feedback: colour identity, duration bar, popups
+ (JACK POT/NOPE, High Roller, bursts, restore, marks), expiry ring
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_011PXLexVQRprumUC2YFEcpP
+---
+ src/overdrive/od.h       |   9 ++-
+ src/overdrive/od_data.c  |  22 +++++++
+ src/overdrive/od_run.c   |  14 +++++
+ src/overdrive/od_ui.c    | 131 ++++++++++++++++++++++++++++++++++++++-
+ src/overdrive/od_world.c |  39 +++++++-----
+ tests/od_test.c          |  16 ++++-
+ tests/ui_smoke.c         |   2 +-
+ 7 files changed, 214 insertions(+), 19 deletions(-)
+
+diff --git a/src/overdrive/od.h b/src/overdrive/od.h
+index afd436e..3d2d473 100644
+--- a/src/overdrive/od.h
++++ b/src/overdrive/od.h
+@@ -246,6 +246,10 @@ typedef enum {
+     OD_AB_COUNT
+ } OdAbilityId;
+ 
++/* HUD popups: the run core says what happened, the HUD decides how to show it. One slot: the newest wins. */
++enum { OD_POP_NONE, OD_POP_JACKPOT, OD_POP_NOPE, OD_POP_ROLL_X2, OD_POP_ROLL_HALF, OD_POP_BURST, OD_POP_CREDIT,
++       OD_POP_RESTORED, OD_POP_SHIELD, OD_POP_BOMBS, OD_POP_MARKS };
++
+ typedef struct {
+     int id;
+     const char* name;
+@@ -341,6 +345,7 @@ typedef struct {
+     int boostReq;      /* Warp Capacitor: ask the glue to refill the boost meter */
+     int reflectStored; /* Reflective Armor: hits waiting to be reflected */
+     int livesLost;     /* revives used this blind (Peppy's Wisdom) */
++    int popKind, popVal, popSeq; /* latest HUD popup request (see OD_POP_*) */
+ 
+     /* Active Ability state for this blind (all in 30 Hz ticks) */
+     int abLeft;     /* effect time left */
+@@ -518,7 +523,9 @@ int od_damage_scale_pct(const OdRun* r);        /* Reinforced Wings */
+ int od_mercy_bonus(const OdRun* r);             /* Quick Recovery */
+ int od_take_heal(OdRun* r);
+ int od_take_bombs(OdRun* r);
+-int od_take_boost(OdRun* r);   /* 1 once when the glue should refill the boost meter */
++int od_take_boost(OdRun* r);
++void od_pop(OdRun* r, int kind, int val);   /* ask the HUD for a popup */
++int od_ability_rgb(int id);                  /* 0xRRGGBB colour identity of an Active Ability */   /* 1 once when the glue should refill the boost meter */
+ void od_event_boost(OdRun* r); /* called every tick the Arwing is boosting */
+ int od_try_last_stand(OdRun* r);          /* 1 = the Arwing is saved (card consumed) */
+ int od_max_shield_penalty(const OdRun* r); /* Reinforced Hull */
+diff --git a/src/overdrive/od_data.c b/src/overdrive/od_data.c
+index 8a41f99..f2c725a 100644
+--- a/src/overdrive/od_data.c
++++ b/src/overdrive/od_data.c
+@@ -333,3 +333,25 @@ const char* od_boss_cond_desc(int cond) {
+             return "No special condition.";
+     }
+ }
++
++int od_ability_rgb(int id) {
++    switch (id) {
++        case OD_AB_BOUNTY_HUNTER: case OD_AB_HIGH_ROLLER: case OD_AB_LAST_CALL: return 0xFFC83D;
++        case OD_AB_COMBO_ACCELERATOR: case OD_AB_HYPERDRIVE: case OD_AB_TIME_BREAK: case OD_AB_FALCO:
++        case OD_AB_WING_FORMATION: return 0x4C8DFF;
++        case OD_AB_OVERKILL: case OD_AB_CLUSTER_BOMB: case OD_AB_RAILGUN: case OD_AB_WINGMAN_BARRAGE: return 0xFFA030;
++        case OD_AB_PERFECT_RUN: case OD_AB_OVERDRIVE_SHIELD: case OD_AB_TRUE_LASER: case OD_AB_WARP_STEP: return 0x38D6FF;
++        case OD_AB_TESLA_CANNON: return 0x9B6BFF;
++        case OD_AB_ORBITAL_STRIKE: return 0xFF4FC3;
++        case OD_AB_SWARM_MISSILES: return 0xFFBF3F;
++        case OD_AB_DEAD_EYE: return 0xFF4040;
++        case OD_AB_GHOST_PROTOCOL: case OD_AB_ENERGY_ABSORPTION: case OD_AB_SLIPPY: case OD_AB_HIJACK_PROTOCOL:
++        case OD_AB_EMERGENCY_EXTRACTION: return 0x3DDC97;
++        case OD_AB_GRAVITY_WELL: case OD_AB_PHANTOM_SQUADRON: return 0xB06BFF;
++        case OD_AB_CHRONO_REWIND: return 0xDCEBFF;
++        case OD_AB_PEPPY: return 0x9BF0A0;
++        case OD_AB_TARGET_DESIGNATION: return 0xFFE94D;
++        case OD_AB_NOVA_BURST: return 0xFF6A3A;
++        default: return 0x38D6FF;
++    }
++}
+diff --git a/src/overdrive/od_run.c b/src/overdrive/od_run.c
+index 6abd248..51f8803 100644
+--- a/src/overdrive/od_run.c
++++ b/src/overdrive/od_run.c
+@@ -274,6 +274,12 @@ static int eq_scale(const OdRun* r, int v) {
+     return od_has_mod(r, OD_MOD_ANDROSS_FORMULA) ? (v * 3) / 2 : v;
+ }
+ 
++void od_pop(OdRun* r, int kind, int val) {
++    r->live.popKind = kind;
++    r->live.popVal = val;
++    r->live.popSeq = (r->live.popSeq + 1) & 0xFFFF;
++}
++
+ static int mulx(int m, int pct) {
+     int v = (m / 100) * pct + ((m % 100) * pct) / 100;
+     return clamp_i(v, 100, OD_MAX_MULT_X100);
+@@ -691,6 +697,7 @@ void od_event_kills(OdRun* r, int n) {
+             }
+             if (rp == 0 && r->active == OD_AB_HIGH_ROLLER && r->live.abRollLeft > 0) {
+                 pts = (clamp_i(pts, 0, OD_MAX_SCORE / 2) * r->live.abRollMult) / 100;
++                od_pop(r, r->live.abRollMult >= 100 ? OD_POP_ROLL_X2 : OD_POP_ROLL_HALF, r->live.abRollLeft - 1);
+                 if (--r->live.abRollLeft == 0) {
+                     r->live.abLeft = 0;
+                 }
+@@ -710,8 +717,10 @@ void od_event_kills(OdRun* r, int n) {
+                 int roll = od_rand_range(r, 100);
+                 if (roll < 25) {
+                     pts = clamp_i(pts, 0, OD_MAX_SCORE / 2) * 2;
++                    od_pop(r, OD_POP_JACKPOT, 0);
+                 } else if (roll < 35) {
+                     pts /= 2;
++                    od_pop(r, OD_POP_NOPE, 0);
+                 }
+             }
+             add_points(r, &r->live.scoreCombat, pts);
+@@ -722,6 +731,7 @@ void od_event_kills(OdRun* r, int n) {
+         if (ab_live(r) != 0 && ab_live(r)->creditEvery > 0 && (++r->live.killsSinceHijack % ab_live(r)->creditEvery) == 0) {
+             r->credits++;
+             r->creditsEarned++;
++            od_pop(r, OD_POP_CREDIT, 1);
+         }
+         if (od_has_mod(r, OD_MOD_COMBO_BREAKER) && r->live.combo > 0 && r->live.combo % 10 == 0) {
+             add_points(r, &r->live.scoreCombat, clamp_i(points_for(chips, calc_mult(r, extra)), 0, OD_MAX_SCORE / 4) * 3);
+@@ -1049,6 +1059,7 @@ void od_event_tick(OdRun* r) {
+         if (r->live.abLeft == 0 && fx != 0) {
+             if (fx->burst > 0) {
+                 ab_pay(r, fx->burst);
++                od_pop(r, OD_POP_BURST, fx->burst);
+             }
+             if (fx->deadEye && r->live.abAccum > 0) {
+                 int bonus = r->live.abAccum / 2;
+@@ -1686,6 +1697,7 @@ int od_activate_ability(OdRun* r) {
+             break;
+         case OD_AB_EMERGENCY_EXTRACTION:
+             L->healReq = clamp_i(L->healReq + 100, 0, 255);
++            od_pop(r, OD_POP_SHIELD, 100);
+             break;
+         case OD_AB_CHRONO_REWIND: {
+             int best = 0;
+@@ -1697,6 +1709,7 @@ int od_activate_ability(OdRun* r) {
+             }
+             if (best > L->shieldPct) {
+                 L->healReq = clamp_i(L->healReq + (best - L->shieldPct) * 255 / 100, 0, 255);
++                od_pop(r, OD_POP_RESTORED, best - L->shieldPct);
+             }
+             break;
+         }
+@@ -1714,6 +1727,7 @@ int od_activate_ability(OdRun* r) {
+             }
+             if (fx->bombs > 0) {
+                 L->bombReq = clamp_i(L->bombReq + fx->bombs, 0, 255);
++                od_pop(r, OD_POP_BOMBS, fx->bombs);
+             }
+         }
+     }
+diff --git a/src/overdrive/od_ui.c b/src/overdrive/od_ui.c
+index 3477667..1fee682 100644
+--- a/src/overdrive/od_ui.c
++++ b/src/overdrive/od_ui.c
+@@ -33,7 +33,7 @@ static int sHudVisible = 0;
+ 
+ /* HUD labels */
+ static RecompuiResource sHudBlind, sHudScore, sHudMath, sHudCombo, sHudCredits;
+-#define HUD_SIG 21
++#define HUD_SIG 22
+ static int sHudSig[HUD_SIG];
+ static RecompuiResource sHudAbility;
+ static RecompuiResource sHudTrack, sHudFill, sHudHist[OD_HIST], sHudToast, sHudToastTxt, sHudFrame;
+@@ -48,6 +48,14 @@ static RecompuiResource sFxFlash, sFxRing[2];
+ static int sFxFlashLeft, sFxFlashMax, sFxRingLeft[2], sFxRingMax[2], sFxRingIn[2];
+ static RecompuiColor sFxFlashCol, sFxRingCol[2];
+ static int sFxRingNext;
++
++/* popup (JACK POT!, x2, N KILLS BONUS ...) and the ability duration bar */
++static RecompuiResource sHudPop, sHudPopTxt, sHudBarTrack, sHudBarFill;
++static int sPopLeft, sPopSeen;
++static char sPopText[128]; /* BUF */
++static RecompuiColor sPopCol;
++#define POP_TICKS 36
++#define BAR_W 300.0f
+ static int sPrevCombo, sPulse, sShake, sSmashLeft, sSmashChips, sSmashMult, sSmashPts, sPrevEvSig;
+ static int sToastLeft; /* ticks the toast stays up */
+ static int sPrevAbLeft, sPrevAbCd, sPrevActive;
+@@ -1096,6 +1104,9 @@ void od_ui_fx_ring(int rgb, int ticks, int inward) {
+ 
+ static void fx_step(void) {
+     int k;
++    if (sPopLeft > 0) {
++        sPopLeft--;
++    }
+     if (sFxFlashLeft > 0) {
+         sFxFlashLeft--;
+     }
+@@ -1163,16 +1174,90 @@ void od_ui_hud_update(void) {
+             od_cat(sToastText, BUF, nm);
+             od_cat(sToastText, BUF, "  ACTIVATED");
+             sToastLeft = 45;
++            if (r->active != OD_AB_TRUE_LASER && r->active != OD_AB_RAILGUN && r->active != OD_AB_TESLA_CANNON &&
++                r->active != OD_AB_ORBITAL_STRIKE && r->active != OD_AB_SWARM_MISSILES && r->active != OD_AB_DEAD_EYE &&
++                r->active != OD_AB_BOUNTY_HUNTER) {
++                od_ui_fx_flash(od_ability_rgb(r->active), 5);
++                od_ui_fx_ring(od_ability_rgb(r->active), 12, 0);
++            }
+         } else if (r->live.abLeft <= 0 && sPrevAbLeft > 0) {
+             sToastText[0] = 0;
+             od_cat(sToastText, BUF, nm);
+             od_cat(sToastText, BUF, "  ENDED");
+             sToastLeft = 30;
++            od_ui_fx_ring(od_ability_rgb(r->active), 10, 1); /* the frame collapses */
+         }
+     }
+     sPrevActive = r->active;
+     sPrevAbLeft = r->live.abLeft;
+     sPrevAbCd = r->live.abCooldown;
++    if (r->live.popSeq != sPopSeen) {
++        char nb[BUF];
++        sPopSeen = r->live.popSeq;
++        sPopText[0] = 0;
++        nb[0] = 0;
++        od_cat_int(nb, BUF, r->live.popVal);
++        switch (r->live.popKind) {
++            case OD_POP_JACKPOT:
++                od_cat(sPopText, BUF, "JACK POT!");
++                sPopCol = fx_col(0x3DDC97);
++                od_ui_fx_flash(0x3DDC97, 10);
++                break;
++            case OD_POP_NOPE:
++                od_cat(sPopText, BUF, "NOPE!");
++                sPopCol = fx_col(0xFF5A5A);
++                od_ui_fx_flash(0xFF5A5A, 10);
++                break;
++            case OD_POP_ROLL_X2:
++            case OD_POP_ROLL_HALF:
++                od_cat(sPopText, BUF, r->live.popKind == OD_POP_ROLL_X2 ? "x2   " : "x0.5   ");
++                od_cat(sPopText, BUF, nb);
++                od_cat(sPopText, BUF, " LEFT");
++                sPopCol = fx_col(r->live.popKind == OD_POP_ROLL_X2 ? 0xFFC83D : 0xFF5A5A);
++                od_ui_fx_flash(r->live.popKind == OD_POP_ROLL_X2 ? 0xFFC83D : 0xFF5A5A, 6);
++                break;
++            case OD_POP_BURST:
++                od_cat(sPopText, BUF, nb);
++                od_cat(sPopText, BUF, " KILLS BONUS");
++                sPopCol = fx_col(od_ability_rgb(r->active));
++                od_ui_fx_flash(0xFFFFFF, 16);
++                od_ui_fx_ring(od_ability_rgb(r->active), 26, 0);
++                break;
++            case OD_POP_CREDIT:
++                od_cat(sPopText, BUF, "+1 CREDIT");
++                sPopCol = fx_col(0xFFC83D);
++                break;
++            case OD_POP_RESTORED:
++                od_cat(sPopText, BUF, "TIMELINE RESTORED  +");
++                od_cat(sPopText, BUF, nb);
++                od_cat(sPopText, BUF, "% SHIELD");
++                sPopCol = fx_col(0xDCEBFF);
++                od_ui_fx_flash(0xDCEBFF, 12);
++                break;
++            case OD_POP_SHIELD:
++                od_cat(sPopText, BUF, "+");
++                od_cat(sPopText, BUF, nb);
++                od_cat(sPopText, BUF, " SHIELD");
++                sPopCol = fx_col(0x3DDC97);
++                break;
++            case OD_POP_BOMBS:
++                od_cat(sPopText, BUF, "+");
++                od_cat(sPopText, BUF, nb);
++                od_cat(sPopText, BUF, " BOMBS");
++                sPopCol = fx_col(0xFFA030);
++                break;
++            case OD_POP_MARKS:
++                od_cat(sPopText, BUF, "MARKED TARGETS  ");
++                od_cat(sPopText, BUF, nb);
++                sPopCol = fx_col(0xFF4040);
++                break;
++            default:
++                break;
++        }
++        if (sPopText[0] != 0) {
++            sPopLeft = POP_TICKS; /* a new popup refreshes the old one instead of stacking */
++        }
++    }
+     if (sToastLeft > 0) {
+         sToastLeft--;
+     }
+@@ -1236,6 +1321,7 @@ void od_ui_hud_update(void) {
+     sig[18] = sSmashLeft;
+     sig[19] = r->live.histCount > 0 ? r->live.histMult[0] : 0;
+     sig[20] = sFxFlashLeft * 1000 + sFxRingLeft[0] * 37 + sFxRingLeft[1];
++    sig[21] = sPopLeft * 7 + (abOn ? r->live.abLeft / 3 : 0);
+     for (i = 0; i < HUD_SIG; i++) {
+         if (sig[i] != sHudSig[i]) {
+             changed = 1;
+@@ -1401,6 +1487,33 @@ void od_ui_hud_update(void) {
+         recompui_set_opacity(sHudToast, 0.0f);
+     }
+     recompui_set_opacity(sHudFrame, abOn ? 0.55f : 0.0f);
++    if (r->active != 0) {
++        RecompuiColor ac = fx_col(od_ability_rgb(r->active));
++        const OdAbilityDef* ad = od_ability_def(r->active);
++        recompui_set_color(sHudToastTxt, &ac);
++        recompui_set_border_color(sHudToast, &ac);
++        recompui_set_border_color(sHudFrame, &ac);
++        recompui_set_background_color(sHudBarFill, &ac);
++        if (abOn && ad->duration > 0) {
++            int total = ad->duration * OD_TICKS_PER_SEC;
++            int pct = r->live.abLeft * 100 / (total > 0 ? total : 1);
++            recompui_set_width(sHudBarFill, PX(BAR_W * (float) (pct > 100 ? 100 : pct) / 100.0f), UNIT_DP);
++            recompui_set_opacity(sHudBarTrack, 1.0f);
++        } else {
++            recompui_set_opacity(sHudBarTrack, 0.0f);
++        }
++    } else {
++        recompui_set_opacity(sHudBarTrack, 0.0f);
++    }
++    if (sPopLeft > 0) {
++        float u = (float) sPopLeft / (float) POP_TICKS;
++        recompui_set_text(sHudPopTxt, sPopText);
++        recompui_set_color(sHudPopTxt, &sPopCol);
++        recompui_set_top(sHudPop, PX(230.0f - (1.0f - u) * 36.0f), UNIT_DP); /* rises while it fades */
++        recompui_set_opacity(sHudPop, u > 0.3f ? 1.0f : u / 0.3f);
++    } else {
++        recompui_set_opacity(sHudPop, 0.0f);
++    }
+     fx_apply();
+ 
+     recompui_close_context(sHudCtx);
+@@ -1487,6 +1600,22 @@ void od_ui_init(void) {
+     outline(sHudFrame, &COL_CYAN, 6);
+     recompui_set_opacity(sHudFrame, 0.0f);
+ 
++    sHudBarTrack = box(sHudCtx, root, 0, &COL_HUD, 3, 0, 0);
++    recompui_set_position(sHudBarTrack, POSITION_ABSOLUTE);
++    recompui_set_top(sHudBarTrack, PX(128), UNIT_DP);
++    recompui_set_left(sHudBarTrack, 38.0f, UNIT_PERCENT);
++    size(sHudBarTrack, BAR_W, 8);
++    sHudBarFill = box(sHudCtx, sHudBarTrack, 0, &COL_CYAN, 3, 0, 0);
++    size(sHudBarFill, BAR_W, 8);
++    recompui_set_opacity(sHudBarTrack, 0.0f);
++
++    sHudPop = box(sHudCtx, root, 0, &COL_HUD, 10, 12, 0);
++    recompui_set_position(sHudPop, POSITION_ABSOLUTE);
++    recompui_set_top(sHudPop, PX(230), UNIT_DP);
++    recompui_set_left(sHudPop, 36.0f, UNIT_PERCENT);
++    sHudPopTxt = text(sHudCtx, sHudPop, "", 30, &COL_GOLD);
++    recompui_set_opacity(sHudPop, 0.0f);
++
+     sFxFlash = box(sHudCtx, root, 0, &COL_CLEAR, 0, 0, 0);
+     recompui_set_position(sFxFlash, POSITION_ABSOLUTE);
+     recompui_set_left(sFxFlash, 0.0f, UNIT_DP);
+diff --git a/src/overdrive/od_world.c b/src/overdrive/od_world.c
+index 7bd3e83..de15940 100644
+--- a/src/overdrive/od_world.c
++++ b/src/overdrive/od_world.c
+@@ -31,6 +31,7 @@ static Missile sMissiles[MAX_MISSILES];
+ static int sMarkIdx[MAX_MARKS];
+ static int sMarkId[MAX_MARKS];
+ static int sMarkCount;
++static int sLastPopMarks = -1;
+ static int sReleaseTimer;         /* Dead Eye: still crediting kills just after the release volley */
+ static int sBountyIdx = -1;
+ static int sBountyId;
+@@ -70,55 +71,57 @@ static void play_sfx(u32 id) {
+ #define COL_WHITE 0xFFFFFF
+ 
+ static void screen_fx(int active, int ending) {
++    int col;
+     if (recomp_get_config_u32("ability_vfx") != 0) {
+         return;
+     }
++    col = od_ability_rgb(active);
+     switch (active) {
+         case OD_AB_TRUE_LASER:
+             if (!ending) {
+-                od_ui_fx_flash(COL_CYANF, 6);
+-                od_ui_fx_ring(COL_CYANF, 14, 0);
++                od_ui_fx_flash(col, 6);
++                od_ui_fx_ring(col, 14, 0);
+             }
+             break;
+         case OD_AB_RAILGUN:
+             if (!ending) {
+-                od_ui_fx_ring(COL_ORANGE, 90, 1); /* charge: the ring tightens for the whole 3 s */
++                od_ui_fx_ring(col, 90, 1); /* charge: the ring tightens for the whole 3 s */
+             } else {
+                 od_ui_fx_flash(COL_WHITE, 14);
+-                od_ui_fx_ring(COL_ORANGE, 20, 0);
++                od_ui_fx_ring(col, 20, 0);
+             }
+             break;
+         case OD_AB_TESLA_CANNON:
+             if (!ending) {
+-                od_ui_fx_flash(COL_VIOLET, 8);
+-                od_ui_fx_ring(COL_VIOLET, 16, 0);
++                od_ui_fx_flash(col, 8);
++                od_ui_fx_ring(col, 16, 0);
+             }
+             break;
+         case OD_AB_ORBITAL_STRIKE:
+             if (!ending) {
+-                od_ui_fx_ring(COL_PINK, 60, 1); /* target lock closing in */
++                od_ui_fx_ring(col, 60, 1); /* target lock closing in */
+             } else {
+-                od_ui_fx_flash(COL_PINK, 16);
+-                od_ui_fx_ring(COL_PINK, 26, 0);
++                od_ui_fx_flash(col, 16);
++                od_ui_fx_ring(col, 26, 0);
+             }
+             break;
+         case OD_AB_SWARM_MISSILES:
+             if (!ending) {
+-                od_ui_fx_flash(COL_ORANGE, 6);
+-                od_ui_fx_ring(COL_ORANGE, 12, 0);
++                od_ui_fx_flash(col, 6);
++                od_ui_fx_ring(col, 12, 0);
+             }
+             break;
+         case OD_AB_DEAD_EYE:
+             if (!ending) {
+-                od_ui_fx_ring(COL_RED, 40, 1);
++                od_ui_fx_ring(col, 40, 1);
+             } else {
+-                od_ui_fx_flash(COL_RED, 12);
++                od_ui_fx_flash(col, 12);
+             }
+             break;
+         case OD_AB_BOUNTY_HUNTER:
+             if (!ending) {
+-                od_ui_fx_flash(COL_GOLDF, 8);
+-                od_ui_fx_ring(COL_GOLDF, 14, 0);
++                od_ui_fx_flash(col, 8);
++                od_ui_fx_ring(col, 14, 0);
+             }
+             break;
+         default:
+@@ -782,6 +785,12 @@ void od_world_tick(Player* pl, int newKills) {
+         screen_fx(active, ended);
+         recomp_printf("[Overdrive] world ability %d %s (stage %d)\n", active, started ? "start" : "end", (int) gCurrentLevel);
+     }
++    if (active == OD_AB_DEAD_EYE && left > 0 && sMarkCount != sLastPopMarks) {
++        sLastPopMarks = sMarkCount;
++        od_pop(&gOdRun, OD_POP_MARKS, sMarkCount);
++    } else if (active != OD_AB_DEAD_EYE || left <= 0) {
++        sLastPopMarks = -1;
++    }
+     if (started) {
+         switch (active) {
+             case OD_AB_TRUE_LASER:
+diff --git a/tests/od_test.c b/tests/od_test.c
+index adafc77..356302b 100644
+--- a/tests/od_test.c
++++ b/tests/od_test.c
+@@ -601,9 +601,23 @@ static void test_new_content(void) {
+     CHECK(r.live.score >= 0 && r.live.score <= 2000000000 && od_hud_mult_x100(&r) <= 1000000 && od_run_validate(&r) >= 0, "everything stacked stays in range");
+ }
+ 
++static void test_pops(void) {
++    OdRun r; OdMeta m; int i, seq, seen = 0;
++    begin(&r, &m, 61); r.mod[0] = OD_MOD_DOUBLE_OR_NOTHING; seq = r.live.popSeq;
++    for (i = 0; i < 60; i++) { od_event_kills(&r, 1); if (r.live.popKind == OD_POP_JACKPOT || r.live.popKind == OD_POP_NOPE) seen = 1; }
++    CHECK(seen && r.live.popSeq != seq, "double or nothing popups");
++    begin(&r, &m, 62); r.active = OD_AB_HIGH_ROLLER; r.live.abCharges = 9; CHECK(od_activate_ability(&r), "activate");
++    od_event_kills(&r, 1); CHECK((r.live.popKind == OD_POP_ROLL_X2 || r.live.popKind == OD_POP_ROLL_HALF) && r.live.popVal == 9, "high roller counts down");
++    begin(&r, &m, 63); r.active = OD_AB_EMERGENCY_EXTRACTION; r.live.abCharges = 1; od_activate_ability(&r); CHECK(r.live.popKind == OD_POP_SHIELD && r.live.popVal == 100, "extraction popup");
++    begin(&r, &m, 64); r.active = OD_AB_NOVA_BURST; r.live.abCharges = 1; od_activate_ability(&r);
++    for (i = 0; i < 6 * OD_TICKS_PER_SEC; i++) od_event_tick(&r);
++    CHECK(r.live.popKind == OD_POP_BURST && r.live.popVal > 0, "nova burst popup");
++    for (i = 1; i < OD_AB_COUNT; i++) CHECK(od_ability_rgb(i) > 0 && od_ability_rgb(i) <= 0xFFFFFF, "colour %d", i);
++}
++
+ int main(void) {
+     unsigned s; int hist[40] = {0}, i;
+-    test_util(); test_targets(); test_shop_rules(); test_scoring(); test_cards(); test_mods(); test_abilities(); test_history(); test_no_unlocks(); test_scoring_consistency(); test_debug_mode(); test_shop_fuzz(); test_fit_font(); test_all_abilities(); test_new_content();
++    test_util(); test_targets(); test_shop_rules(); test_scoring(); test_cards(); test_mods(); test_abilities(); test_history(); test_no_unlocks(); test_scoring_consistency(); test_debug_mode(); test_shop_fuzz(); test_fit_font(); test_all_abilities(); test_new_content(); test_pops();
+     for (s = 1; s <= 400; s++) { int a = sim_run(s * 2654435761u, 2 + (int) (s % 6) * 2, 0); hist[a < 39 ? a : 39]++; }
+     printf("ante reached histogram:"); for (i = 1; i < 40; i++) if (hist[i]) printf(" %d:%d", i, hist[i]); printf("\n");
+     sim_run(1, 6, 1); sim_run(2, 10, 1);
+diff --git a/tests/ui_smoke.c b/tests/ui_smoke.c
+index 06939e9..1e16ffb 100644
+--- a/tests/ui_smoke.c
++++ b/tests/ui_smoke.c
+@@ -38,7 +38,7 @@ int main(void) {
+     od_run_start(&gOdRun, &gOdMeta, 5);
+     od_select_blind(&gOdRun, &level);
+     od_ui_hud_show(1);
+-    for (i = 0; i < 600; i++) { if (i % 5 == 0) od_event_kills(&gOdRun, 1 + i % 3); od_event_tick(&gOdRun); if (i % 50 == 0) { od_ui_fx_flash(0xFF4FC3, 16); od_ui_fx_ring(0x38D6FF, 60, i % 100 == 0); } od_ui_hud_update(); }
++    for (i = 0; i < 600; i++) { if (i % 5 == 0) od_event_kills(&gOdRun, 1 + i % 3); od_event_tick(&gOdRun); if (i % 50 == 0) { od_ui_fx_flash(0xFF4FC3, 16); gOdRun.live.popKind = 1 + (i / 50) % 10; gOdRun.live.popVal = i; gOdRun.live.popSeq++; od_ui_fx_ring(0x38D6FF, 60, i % 100 == 0); } od_ui_hud_update(); }
+     od_ui_hud_show(0);
+     od_debug_set(&gOdRun, 1);
+     gOdRun.phase = OD_PHASE_SHOP;
+-- 
+2.43.0
+

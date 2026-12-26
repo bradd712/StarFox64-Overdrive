@@ -33,7 +33,7 @@ static int sHudVisible = 0;
 
 /* HUD labels */
 static RecompuiResource sHudBlind, sHudScore, sHudMath, sHudCombo, sHudCredits;
-#define HUD_SIG 21
+#define HUD_SIG 22
 static int sHudSig[HUD_SIG];
 static RecompuiResource sHudAbility;
 static RecompuiResource sHudTrack, sHudFill, sHudHist[OD_HIST], sHudToast, sHudToastTxt, sHudFrame;
@@ -48,6 +48,14 @@ static RecompuiResource sFxFlash, sFxRing[2];
 static int sFxFlashLeft, sFxFlashMax, sFxRingLeft[2], sFxRingMax[2], sFxRingIn[2];
 static RecompuiColor sFxFlashCol, sFxRingCol[2];
 static int sFxRingNext;
+
+/* popup (JACK POT!, x2, N KILLS BONUS ...) and the ability duration bar */
+static RecompuiResource sHudPop, sHudPopTxt, sHudBarTrack, sHudBarFill;
+static int sPopLeft, sPopSeen;
+static char sPopText[128]; /* BUF */
+static RecompuiColor sPopCol;
+#define POP_TICKS 36
+#define BAR_W 300.0f
 static int sPrevCombo, sPulse, sShake, sSmashLeft, sSmashChips, sSmashMult, sSmashPts, sPrevEvSig;
 static int sToastLeft; /* ticks the toast stays up */
 static int sPrevAbLeft, sPrevAbCd, sPrevActive;
@@ -1096,6 +1104,9 @@ void od_ui_fx_ring(int rgb, int ticks, int inward) {
 
 static void fx_step(void) {
     int k;
+    if (sPopLeft > 0) {
+        sPopLeft--;
+    }
     if (sFxFlashLeft > 0) {
         sFxFlashLeft--;
     }
@@ -1163,16 +1174,90 @@ void od_ui_hud_update(void) {
             od_cat(sToastText, BUF, nm);
             od_cat(sToastText, BUF, "  ACTIVATED");
             sToastLeft = 45;
+            if (r->active != OD_AB_TRUE_LASER && r->active != OD_AB_RAILGUN && r->active != OD_AB_TESLA_CANNON &&
+                r->active != OD_AB_ORBITAL_STRIKE && r->active != OD_AB_SWARM_MISSILES && r->active != OD_AB_DEAD_EYE &&
+                r->active != OD_AB_BOUNTY_HUNTER) {
+                od_ui_fx_flash(od_ability_rgb(r->active), 5);
+                od_ui_fx_ring(od_ability_rgb(r->active), 12, 0);
+            }
         } else if (r->live.abLeft <= 0 && sPrevAbLeft > 0) {
             sToastText[0] = 0;
             od_cat(sToastText, BUF, nm);
             od_cat(sToastText, BUF, "  ENDED");
             sToastLeft = 30;
+            od_ui_fx_ring(od_ability_rgb(r->active), 10, 1); /* the frame collapses */
         }
     }
     sPrevActive = r->active;
     sPrevAbLeft = r->live.abLeft;
     sPrevAbCd = r->live.abCooldown;
+    if (r->live.popSeq != sPopSeen) {
+        char nb[BUF];
+        sPopSeen = r->live.popSeq;
+        sPopText[0] = 0;
+        nb[0] = 0;
+        od_cat_int(nb, BUF, r->live.popVal);
+        switch (r->live.popKind) {
+            case OD_POP_JACKPOT:
+                od_cat(sPopText, BUF, "JACK POT!");
+                sPopCol = fx_col(0x3DDC97);
+                od_ui_fx_flash(0x3DDC97, 10);
+                break;
+            case OD_POP_NOPE:
+                od_cat(sPopText, BUF, "NOPE!");
+                sPopCol = fx_col(0xFF5A5A);
+                od_ui_fx_flash(0xFF5A5A, 10);
+                break;
+            case OD_POP_ROLL_X2:
+            case OD_POP_ROLL_HALF:
+                od_cat(sPopText, BUF, r->live.popKind == OD_POP_ROLL_X2 ? "x2   " : "x0.5   ");
+                od_cat(sPopText, BUF, nb);
+                od_cat(sPopText, BUF, " LEFT");
+                sPopCol = fx_col(r->live.popKind == OD_POP_ROLL_X2 ? 0xFFC83D : 0xFF5A5A);
+                od_ui_fx_flash(r->live.popKind == OD_POP_ROLL_X2 ? 0xFFC83D : 0xFF5A5A, 6);
+                break;
+            case OD_POP_BURST:
+                od_cat(sPopText, BUF, nb);
+                od_cat(sPopText, BUF, " KILLS BONUS");
+                sPopCol = fx_col(od_ability_rgb(r->active));
+                od_ui_fx_flash(0xFFFFFF, 16);
+                od_ui_fx_ring(od_ability_rgb(r->active), 26, 0);
+                break;
+            case OD_POP_CREDIT:
+                od_cat(sPopText, BUF, "+1 CREDIT");
+                sPopCol = fx_col(0xFFC83D);
+                break;
+            case OD_POP_RESTORED:
+                od_cat(sPopText, BUF, "TIMELINE RESTORED  +");
+                od_cat(sPopText, BUF, nb);
+                od_cat(sPopText, BUF, "% SHIELD");
+                sPopCol = fx_col(0xDCEBFF);
+                od_ui_fx_flash(0xDCEBFF, 12);
+                break;
+            case OD_POP_SHIELD:
+                od_cat(sPopText, BUF, "+");
+                od_cat(sPopText, BUF, nb);
+                od_cat(sPopText, BUF, " SHIELD");
+                sPopCol = fx_col(0x3DDC97);
+                break;
+            case OD_POP_BOMBS:
+                od_cat(sPopText, BUF, "+");
+                od_cat(sPopText, BUF, nb);
+                od_cat(sPopText, BUF, " BOMBS");
+                sPopCol = fx_col(0xFFA030);
+                break;
+            case OD_POP_MARKS:
+                od_cat(sPopText, BUF, "MARKED TARGETS  ");
+                od_cat(sPopText, BUF, nb);
+                sPopCol = fx_col(0xFF4040);
+                break;
+            default:
+                break;
+        }
+        if (sPopText[0] != 0) {
+            sPopLeft = POP_TICKS; /* a new popup refreshes the old one instead of stacking */
+        }
+    }
     if (sToastLeft > 0) {
         sToastLeft--;
     }
@@ -1236,6 +1321,7 @@ void od_ui_hud_update(void) {
     sig[18] = sSmashLeft;
     sig[19] = r->live.histCount > 0 ? r->live.histMult[0] : 0;
     sig[20] = sFxFlashLeft * 1000 + sFxRingLeft[0] * 37 + sFxRingLeft[1];
+    sig[21] = sPopLeft * 7 + (abOn ? r->live.abLeft / 3 : 0);
     for (i = 0; i < HUD_SIG; i++) {
         if (sig[i] != sHudSig[i]) {
             changed = 1;
@@ -1401,6 +1487,33 @@ void od_ui_hud_update(void) {
         recompui_set_opacity(sHudToast, 0.0f);
     }
     recompui_set_opacity(sHudFrame, abOn ? 0.55f : 0.0f);
+    if (r->active != 0) {
+        RecompuiColor ac = fx_col(od_ability_rgb(r->active));
+        const OdAbilityDef* ad = od_ability_def(r->active);
+        recompui_set_color(sHudToastTxt, &ac);
+        recompui_set_border_color(sHudToast, &ac);
+        recompui_set_border_color(sHudFrame, &ac);
+        recompui_set_background_color(sHudBarFill, &ac);
+        if (abOn && ad->duration > 0) {
+            int total = ad->duration * OD_TICKS_PER_SEC;
+            int pct = r->live.abLeft * 100 / (total > 0 ? total : 1);
+            recompui_set_width(sHudBarFill, PX(BAR_W * (float) (pct > 100 ? 100 : pct) / 100.0f), UNIT_DP);
+            recompui_set_opacity(sHudBarTrack, 1.0f);
+        } else {
+            recompui_set_opacity(sHudBarTrack, 0.0f);
+        }
+    } else {
+        recompui_set_opacity(sHudBarTrack, 0.0f);
+    }
+    if (sPopLeft > 0) {
+        float u = (float) sPopLeft / (float) POP_TICKS;
+        recompui_set_text(sHudPopTxt, sPopText);
+        recompui_set_color(sHudPopTxt, &sPopCol);
+        recompui_set_top(sHudPop, PX(230.0f - (1.0f - u) * 36.0f), UNIT_DP); /* rises while it fades */
+        recompui_set_opacity(sHudPop, u > 0.3f ? 1.0f : u / 0.3f);
+    } else {
+        recompui_set_opacity(sHudPop, 0.0f);
+    }
     fx_apply();
 
     recompui_close_context(sHudCtx);
@@ -1486,6 +1599,22 @@ void od_ui_init(void) {
     recompui_set_height(sHudFrame, 100.0f, UNIT_PERCENT);
     outline(sHudFrame, &COL_CYAN, 6);
     recompui_set_opacity(sHudFrame, 0.0f);
+
+    sHudBarTrack = box(sHudCtx, root, 0, &COL_HUD, 3, 0, 0);
+    recompui_set_position(sHudBarTrack, POSITION_ABSOLUTE);
+    recompui_set_top(sHudBarTrack, PX(128), UNIT_DP);
+    recompui_set_left(sHudBarTrack, 38.0f, UNIT_PERCENT);
+    size(sHudBarTrack, BAR_W, 8);
+    sHudBarFill = box(sHudCtx, sHudBarTrack, 0, &COL_CYAN, 3, 0, 0);
+    size(sHudBarFill, BAR_W, 8);
+    recompui_set_opacity(sHudBarTrack, 0.0f);
+
+    sHudPop = box(sHudCtx, root, 0, &COL_HUD, 10, 12, 0);
+    recompui_set_position(sHudPop, POSITION_ABSOLUTE);
+    recompui_set_top(sHudPop, PX(230), UNIT_DP);
+    recompui_set_left(sHudPop, 36.0f, UNIT_PERCENT);
+    sHudPopTxt = text(sHudCtx, sHudPop, "", 30, &COL_GOLD);
+    recompui_set_opacity(sHudPop, 0.0f);
 
     sFxFlash = box(sHudCtx, root, 0, &COL_CLEAR, 0, 0, 0);
     recompui_set_position(sFxFlash, POSITION_ABSOLUTE);

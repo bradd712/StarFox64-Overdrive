@@ -333,3 +333,25 @@ const char* od_boss_cond_desc(int cond) {
             return "No special condition.";
     }
 }
+
+int od_ability_rgb(int id) {
+    switch (id) {
+        case OD_AB_BOUNTY_HUNTER: case OD_AB_HIGH_ROLLER: case OD_AB_LAST_CALL: return 0xFFC83D;
+        case OD_AB_COMBO_ACCELERATOR: case OD_AB_HYPERDRIVE: case OD_AB_TIME_BREAK: case OD_AB_FALCO:
+        case OD_AB_WING_FORMATION: return 0x4C8DFF;
+        case OD_AB_OVERKILL: case OD_AB_CLUSTER_BOMB: case OD_AB_RAILGUN: case OD_AB_WINGMAN_BARRAGE: return 0xFFA030;
+        case OD_AB_PERFECT_RUN: case OD_AB_OVERDRIVE_SHIELD: case OD_AB_TRUE_LASER: case OD_AB_WARP_STEP: return 0x38D6FF;
+        case OD_AB_TESLA_CANNON: return 0x9B6BFF;
+        case OD_AB_ORBITAL_STRIKE: return 0xFF4FC3;
+        case OD_AB_SWARM_MISSILES: return 0xFFBF3F;
+        case OD_AB_DEAD_EYE: return 0xFF4040;
+        case OD_AB_GHOST_PROTOCOL: case OD_AB_ENERGY_ABSORPTION: case OD_AB_SLIPPY: case OD_AB_HIJACK_PROTOCOL:
+        case OD_AB_EMERGENCY_EXTRACTION: return 0x3DDC97;
+        case OD_AB_GRAVITY_WELL: case OD_AB_PHANTOM_SQUADRON: return 0xB06BFF;
+        case OD_AB_CHRONO_REWIND: return 0xDCEBFF;
+        case OD_AB_PEPPY: return 0x9BF0A0;
+        case OD_AB_TARGET_DESIGNATION: return 0xFFE94D;
+        case OD_AB_NOVA_BURST: return 0xFF6A3A;
+        default: return 0x38D6FF;
+    }
+}

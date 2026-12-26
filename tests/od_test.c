@@ -601,9 +601,23 @@ static void test_new_content(void) {
     CHECK(r.live.score >= 0 && r.live.score <= 2000000000 && od_hud_mult_x100(&r) <= 1000000 && od_run_validate(&r) >= 0, "everything stacked stays in range");
 }
 
+static void test_pops(void) {
+    OdRun r; OdMeta m; int i, seq, seen = 0;
+    begin(&r, &m, 61); r.mod[0] = OD_MOD_DOUBLE_OR_NOTHING; seq = r.live.popSeq;
+    for (i = 0; i < 60; i++) { od_event_kills(&r, 1); if (r.live.popKind == OD_POP_JACKPOT || r.live.popKind == OD_POP_NOPE) seen = 1; }
+    CHECK(seen && r.live.popSeq != seq, "double or nothing popups");
+    begin(&r, &m, 62); r.active = OD_AB_HIGH_ROLLER; r.live.abCharges = 9; CHECK(od_activate_ability(&r), "activate");
+    od_event_kills(&r, 1); CHECK((r.live.popKind == OD_POP_ROLL_X2 || r.live.popKind == OD_POP_ROLL_HALF) && r.live.popVal == 9, "high roller counts down");
+    begin(&r, &m, 63); r.active = OD_AB_EMERGENCY_EXTRACTION; r.live.abCharges = 1; od_activate_ability(&r); CHECK(r.live.popKind == OD_POP_SHIELD && r.live.popVal == 100, "extraction popup");
+    begin(&r, &m, 64); r.active = OD_AB_NOVA_BURST; r.live.abCharges = 1; od_activate_ability(&r);
+    for (i = 0; i < 6 * OD_TICKS_PER_SEC; i++) od_event_tick(&r);
+    CHECK(r.live.popKind == OD_POP_BURST && r.live.popVal > 0, "nova burst popup");
+    for (i = 1; i < OD_AB_COUNT; i++) CHECK(od_ability_rgb(i) > 0 && od_ability_rgb(i) <= 0xFFFFFF, "colour %d", i);
+}
+
 int main(void) {
     unsigned s; int hist[40] = {0}, i;
-    test_util(); test_targets(); test_shop_rules(); test_scoring(); test_cards(); test_mods(); test_abilities(); test_history(); test_no_unlocks(); test_scoring_consistency(); test_debug_mode(); test_shop_fuzz(); test_fit_font(); test_all_abilities(); test_new_content();
+    test_util(); test_targets(); test_shop_rules(); test_scoring(); test_cards(); test_mods(); test_abilities(); test_history(); test_no_unlocks(); test_scoring_consistency(); test_debug_mode(); test_shop_fuzz(); test_fit_font(); test_all_abilities(); test_new_content(); test_pops();
     for (s = 1; s <= 400; s++) { int a = sim_run(s * 2654435761u, 2 + (int) (s % 6) * 2, 0); hist[a < 39 ? a : 39]++; }
     printf("ante reached histogram:"); for (i = 1; i < 40; i++) if (hist[i]) printf(" %d:%d", i, hist[i]); printf("\n");
     sim_run(1, 6, 1); sim_run(2, 10, 1);

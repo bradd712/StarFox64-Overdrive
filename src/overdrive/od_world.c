@@ -31,6 +31,7 @@ static Missile sMissiles[MAX_MISSILES];
 static int sMarkIdx[MAX_MARKS];
 static int sMarkId[MAX_MARKS];
 static int sMarkCount;
+static int sLastPopMarks = -1;
 static int sReleaseTimer;         /* Dead Eye: still crediting kills just after the release volley */
 static int sBountyIdx = -1;
 static int sBountyId;
@@ -70,55 +71,57 @@ static void play_sfx(u32 id) {
 #define COL_WHITE 0xFFFFFF
 
 static void screen_fx(int active, int ending) {
+    int col;
     if (recomp_get_config_u32("ability_vfx") != 0) {
         return;
     }
+    col = od_ability_rgb(active);
     switch (active) {
         case OD_AB_TRUE_LASER:
             if (!ending) {
-                od_ui_fx_flash(COL_CYANF, 6);
-                od_ui_fx_ring(COL_CYANF, 14, 0);
+                od_ui_fx_flash(col, 6);
+                od_ui_fx_ring(col, 14, 0);
             }
             break;
         case OD_AB_RAILGUN:
             if (!ending) {
-                od_ui_fx_ring(COL_ORANGE, 90, 1); /* charge: the ring tightens for the whole 3 s */
+                od_ui_fx_ring(col, 90, 1); /* charge: the ring tightens for the whole 3 s */
             } else {
                 od_ui_fx_flash(COL_WHITE, 14);
-                od_ui_fx_ring(COL_ORANGE, 20, 0);
+                od_ui_fx_ring(col, 20, 0);
             }
             break;
         case OD_AB_TESLA_CANNON:
             if (!ending) {
-                od_ui_fx_flash(COL_VIOLET, 8);
-                od_ui_fx_ring(COL_VIOLET, 16, 0);
+                od_ui_fx_flash(col, 8);
+                od_ui_fx_ring(col, 16, 0);
             }
             break;
         case OD_AB_ORBITAL_STRIKE:
             if (!ending) {
-                od_ui_fx_ring(COL_PINK, 60, 1); /* target lock closing in */
+                od_ui_fx_ring(col, 60, 1); /* target lock closing in */
             } else {
-                od_ui_fx_flash(COL_PINK, 16);
-                od_ui_fx_ring(COL_PINK, 26, 0);
+                od_ui_fx_flash(col, 16);
+                od_ui_fx_ring(col, 26, 0);
             }
             break;
         case OD_AB_SWARM_MISSILES:
             if (!ending) {
-                od_ui_fx_flash(COL_ORANGE, 6);
-                od_ui_fx_ring(COL_ORANGE, 12, 0);
+                od_ui_fx_flash(col, 6);
+                od_ui_fx_ring(col, 12, 0);
             }
             break;
         case OD_AB_DEAD_EYE:
             if (!ending) {
-                od_ui_fx_ring(COL_RED, 40, 1);
+                od_ui_fx_ring(col, 40, 1);
             } else {
-                od_ui_fx_flash(COL_RED, 12);
+                od_ui_fx_flash(col, 12);
             }
             break;
         case OD_AB_BOUNTY_HUNTER:
             if (!ending) {
-                od_ui_fx_flash(COL_GOLDF, 8);
-                od_ui_fx_ring(COL_GOLDF, 14, 0);
+                od_ui_fx_flash(col, 8);
+                od_ui_fx_ring(col, 14, 0);
             }
             break;
         default:
@@ -781,6 +784,12 @@ void od_world_tick(Player* pl, int newKills) {
     if (started || ended) {
         screen_fx(active, ended);
         recomp_printf("[Overdrive] world ability %d %s (stage %d)\n", active, started ? "start" : "end", (int) gCurrentLevel);
+    }
+    if (active == OD_AB_DEAD_EYE && left > 0 && sMarkCount != sLastPopMarks) {
+        sLastPopMarks = sMarkCount;
+        od_pop(&gOdRun, OD_POP_MARKS, sMarkCount);
+    } else if (active != OD_AB_DEAD_EYE || left <= 0) {
+        sLastPopMarks = -1;
     }
     if (started) {
         switch (active) {

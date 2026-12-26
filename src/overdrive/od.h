@@ -246,6 +246,10 @@ typedef enum {
     OD_AB_COUNT
 } OdAbilityId;
 
+/* HUD popups: the run core says what happened, the HUD decides how to show it. One slot: the newest wins. */
+enum { OD_POP_NONE, OD_POP_JACKPOT, OD_POP_NOPE, OD_POP_ROLL_X2, OD_POP_ROLL_HALF, OD_POP_BURST, OD_POP_CREDIT,
+       OD_POP_RESTORED, OD_POP_SHIELD, OD_POP_BOMBS, OD_POP_MARKS };
+
 typedef struct {
     int id;
     const char* name;
@@ -341,6 +345,7 @@ typedef struct {
     int boostReq;      /* Warp Capacitor: ask the glue to refill the boost meter */
     int reflectStored; /* Reflective Armor: hits waiting to be reflected */
     int livesLost;     /* revives used this blind (Peppy's Wisdom) */
+    int popKind, popVal, popSeq; /* latest HUD popup request (see OD_POP_*) */
 
     /* Active Ability state for this blind (all in 30 Hz ticks) */
     int abLeft;     /* effect time left */
@@ -518,7 +523,9 @@ int od_damage_scale_pct(const OdRun* r);        /* Reinforced Wings */
 int od_mercy_bonus(const OdRun* r);             /* Quick Recovery */
 int od_take_heal(OdRun* r);
 int od_take_bombs(OdRun* r);
-int od_take_boost(OdRun* r);   /* 1 once when the glue should refill the boost meter */
+int od_take_boost(OdRun* r);
+void od_pop(OdRun* r, int kind, int val);   /* ask the HUD for a popup */
+int od_ability_rgb(int id);                  /* 0xRRGGBB colour identity of an Active Ability */   /* 1 once when the glue should refill the boost meter */
 void od_event_boost(OdRun* r); /* called every tick the Arwing is boosting */
 int od_try_last_stand(OdRun* r);          /* 1 = the Arwing is saved (card consumed) */
 int od_max_shield_penalty(const OdRun* r); /* Reinforced Hull */

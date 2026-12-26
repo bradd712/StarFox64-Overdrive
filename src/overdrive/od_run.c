@@ -274,6 +274,12 @@ static int eq_scale(const OdRun* r, int v) {
     return od_has_mod(r, OD_MOD_ANDROSS_FORMULA) ? (v * 3) / 2 : v;
 }
 
+void od_pop(OdRun* r, int kind, int val) {
+    r->live.popKind = kind;
+    r->live.popVal = val;
+    r->live.popSeq = (r->live.popSeq + 1) & 0xFFFF;
+}
+
 static int mulx(int m, int pct) {
     int v = (m / 100) * pct + ((m % 100) * pct) / 100;
     return clamp_i(v, 100, OD_MAX_MULT_X100);
@@ -691,6 +697,7 @@ void od_event_kills(OdRun* r, int n) {
             }
             if (rp == 0 && r->active == OD_AB_HIGH_ROLLER && r->live.abRollLeft > 0) {
                 pts = (clamp_i(pts, 0, OD_MAX_SCORE / 2) * r->live.abRollMult) / 100;
+                od_pop(r, r->live.abRollMult >= 100 ? OD_POP_ROLL_X2 : OD_POP_ROLL_HALF, r->live.abRollLeft - 1);
                 if (--r->live.abRollLeft == 0) {
                     r->live.abLeft = 0;
                 }
@@ -710,8 +717,10 @@ void od_event_kills(OdRun* r, int n) {
                 int roll = od_rand_range(r, 100);
                 if (roll < 25) {
                     pts = clamp_i(pts, 0, OD_MAX_SCORE / 2) * 2;
+                    od_pop(r, OD_POP_JACKPOT, 0);
                 } else if (roll < 35) {
                     pts /= 2;
+                    od_pop(r, OD_POP_NOPE, 0);
                 }
             }
             add_points(r, &r->live.scoreCombat, pts);
@@ -722,6 +731,7 @@ void od_event_kills(OdRun* r, int n) {
         if (ab_live(r) != 0 && ab_live(r)->creditEvery > 0 && (++r->live.killsSinceHijack % ab_live(r)->creditEvery) == 0) {
             r->credits++;
             r->creditsEarned++;
+            od_pop(r, OD_POP_CREDIT, 1);
         }
         if (od_has_mod(r, OD_MOD_COMBO_BREAKER) && r->live.combo > 0 && r->live.combo % 10 == 0) {
             add_points(r, &r->live.scoreCombat, clamp_i(points_for(chips, calc_mult(r, extra)), 0, OD_MAX_SCORE / 4) * 3);
@@ -1049,6 +1059,7 @@ void od_event_tick(OdRun* r) {
         if (r->live.abLeft == 0 && fx != 0) {
             if (fx->burst > 0) {
                 ab_pay(r, fx->burst);
+                od_pop(r, OD_POP_BURST, fx->burst);
             }
             if (fx->deadEye && r->live.abAccum > 0) {
                 int bonus = r->live.abAccum / 2;
@@ -1686,6 +1697,7 @@ int od_activate_ability(OdRun* r) {
             break;
         case OD_AB_EMERGENCY_EXTRACTION:
             L->healReq = clamp_i(L->healReq + 100, 0, 255);
+            od_pop(r, OD_POP_SHIELD, 100);
             break;
         case OD_AB_CHRONO_REWIND: {
             int best = 0;
@@ -1697,6 +1709,7 @@ int od_activate_ability(OdRun* r) {
             }
             if (best > L->shieldPct) {
                 L->healReq = clamp_i(L->healReq + (best - L->shieldPct) * 255 / 100, 0, 255);
+                od_pop(r, OD_POP_RESTORED, best - L->shieldPct);
             }
             break;
         }
@@ -1714,6 +1727,7 @@ int od_activate_ability(OdRun* r) {
             }
             if (fx->bombs > 0) {
                 L->bombReq = clamp_i(L->bombReq + fx->bombs, 0, 255);
+                od_pop(r, OD_POP_BOMBS, fx->bombs);
             }
         }
     }
