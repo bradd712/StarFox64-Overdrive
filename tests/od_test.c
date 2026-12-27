@@ -606,14 +606,20 @@ static void test_pops(void) {
     begin(&r, &m, 61); r.mod[0] = OD_MOD_DOUBLE_OR_NOTHING; seq = r.live.popSeq;
     for (i = 0; i < 60; i++) { od_event_kills(&r, 1); if (r.live.popKind == OD_POP_JACKPOT || r.live.popKind == OD_POP_NOPE) seen = 1; }
     CHECK(seen && r.live.popSeq != seq, "double or nothing popups");
-    begin(&r, &m, 65); r.mod[0] = OD_MOD_DOUBLE_OR_NOTHING; seen = 0;
-    for (i = 0; i < 400; i++) {
-        od_event_kills(&r, 1);
-        if (r.live.popKind == OD_POP_JACKPOT && r.live.popSeq != seen) seen = r.live.popSeq;
+    {
+        int wins = 0, zeros = 0, kills0, pts0, combo0, bad = 0, zeroPts = 0;
+        begin(&r, &m, 65); r.mod[0] = OD_MOD_DOUBLE_OR_NOTHING;
+        for (i = 0; i < 400; i++) {
+            kills0 = r.live.kills; pts0 = r.live.score; combo0 = r.live.combo;
+            od_event_kills(&r, 1);
+            if (r.live.kills == kills0 + 2) { wins++; if (r.live.combo != combo0 + 2 || r.live.score <= pts0) bad++; }
+            else if (r.live.kills == kills0 + 1) { zeros++; if (r.live.combo != combo0 + 1) bad++; if (r.live.score == pts0) zeroPts++; }
+            else bad++;
+        }
+        CHECK(bad == 0, "double or nothing only ever gives 1 or 2 kills");
+        CHECK(wins > 140 && zeros > 140, "roughly 50/50 (%d/%d)", wins, zeros);
+        CHECK(zeroPts == zeros, "tails score nothing");
     }
-    CHECK(seen != 0, "jackpot fired");
-    for (i = 0, seen = 0; i < 3000 && !seen; i++) { od_event_kills(&r, 1); if (r.live.popKind == OD_POP_HOUSE) { seen = 1; CHECK(r.live.score == 0, "house wipes the score"); } }
-    CHECK(seen, "house always wins fired");
     begin(&r, &m, 62); r.active = OD_AB_HIGH_ROLLER; r.live.abCharges = 9; CHECK(od_activate_ability(&r), "activate");
     od_event_kills(&r, 1); CHECK((r.live.popKind == OD_POP_ROLL_X2 || r.live.popKind == OD_POP_ROLL_HALF) && r.live.popVal == 9, "high roller counts down");
     begin(&r, &m, 63); r.active = OD_AB_EMERGENCY_EXTRACTION; r.live.abCharges = 1; od_activate_ability(&r); CHECK(r.live.popKind == OD_POP_SHIELD && r.live.popVal == 100, "extraction popup");

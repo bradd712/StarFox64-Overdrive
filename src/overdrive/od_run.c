@@ -589,6 +589,7 @@ void od_event_kills(OdRun* r, int n) {
     int before = r->live.score;
     int bombKill;
     int reps;
+    int echoes = 0; /* Double or Nothing: extra full kills awarded this batch */
 
     if (r->phase != OD_PHASE_STAGE) {
         return;
@@ -606,12 +607,28 @@ void od_event_kills(OdRun* r, int n) {
     r->live.ticksSinceKill = 0;
     r->live.typesMask |= bombKill ? 4 : (n >= 2 ? 2 : 1);
 
-    for (k = 0; k < n; k++) {
+    for (k = 0; k < n + echoes; k++) {
         int chips;
         int rp;
         int extra = 0;
+        int zeroKill = 0;
         int arc = od_equip_level(r, OD_EQ_ARC_CANNON);
         int tier;
+
+        /* Double or Nothing: each real kill is a coin flip. Heads: it counts as 2 kills (the echo is a full
+         * kill, so combo, objectives and every per-kill effect trigger twice). Tails: it scores 0 points but
+         * still counts as a kill. Echo kills are never rolled again. */
+        if (od_has_mod(r, OD_MOD_DOUBLE_OR_NOTHING) && k < n) {
+            if (od_rand_range(r, 2) == 0) {
+                echoes++;
+                r->live.formationKills++;
+                r->live.burstKills++;
+                od_pop(r, OD_POP_JACKPOT, 0);
+            } else {
+                zeroKill = 1;
+                od_pop(r, OD_POP_NOPE, 0);
+            }
+        }
 
         r->live.kills++;
         r->live.combo++;
@@ -730,28 +747,10 @@ void od_event_kills(OdRun* r, int n) {
                         break;
                 }
             }
-            add_points(r, &r->live.scoreCombat, pts);
-            if (od_has_mod(r, OD_MOD_DOUBLE_OR_NOTHING)) {
-                /* every kill: gamble the whole current score */
-                int roll = od_rand_range(r, 100);
-                if (roll == 0) {
-                    r->live.score = 0;
-                    r->live.scoreCombat = 0;
-                    r->live.scoreSkill = 0;
-                    r->live.scoreObjective = 0;
-                    od_pop(r, OD_POP_HOUSE, 0);
-                } else if (roll < 26) {
-                    int gain = clamp_i(r->live.score, 0, OD_MAX_SCORE / 2);
-                    add_points(r, &r->live.scoreCombat, gain);
-                    od_pop(r, OD_POP_JACKPOT, 0);
-                } else if (roll < 36) {
-                    r->live.scoreCombat /= 2;
-                    r->live.scoreSkill /= 2;
-                    r->live.scoreObjective /= 2;
-                    r->live.score = r->live.scoreCombat + r->live.scoreSkill + r->live.scoreObjective;
-                    od_pop(r, OD_POP_NOPE, 0);
-                }
+            if (zeroKill) {
+                pts = 0;
             }
+            add_points(r, &r->live.scoreCombat, pts);
             if (ab_live(r) != 0 && ab_live(r)->deadEye) {
                 r->live.abAccum = clamp_i(r->live.abAccum + clamp_i(pts, 0, OD_MAX_SCORE / 8), 0, OD_MAX_SCORE / 2);
             }

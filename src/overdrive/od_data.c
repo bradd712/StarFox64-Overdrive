@@ -146,7 +146,7 @@ static const OdModDef sModDefs[OD_MOD_COUNT] = {
     { OD_MOD_BLACK_MARKET, "Black Market", "BM", "Shops offer Rare and Legendary items much more often.", OD_RARITY_RARE },
     { OD_MOD_KILL_STREAK, "Kill Streak Bonus", "KS", "Each kill is worth +1 chip per 2 combo (up to +100).", OD_RARITY_COMMON },
     { OD_MOD_CREDIT_MAGNET, "Credit Magnet", "CM", "Collects 3 extra credits after every cleared blind.", OD_RARITY_COMMON },
-    { OD_MOD_DOUBLE_OR_NOTHING, "Double or Nothing", "DN", "Each kill: 25% to double your score, 10% to halve it, 1% to wipe it to 0.",
+    { OD_MOD_DOUBLE_OR_NOTHING, "Double or Nothing", "DN", "Each kill: 50% counts as 2 kills, 50% scores 0 points (still counts as a kill).",
       OD_RARITY_UNCOMMON },
     { OD_MOD_SCORE_MULT, "Score Multiplier", "SM", "x1.5 Mult while equipped.", OD_RARITY_UNCOMMON },
     { OD_MOD_BOSS_BOUNTY, "Boss Bounty", "BB", "Boss Blinds pay +5 credits and +500 chips on the clear bonus.",
