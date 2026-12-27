@@ -57,6 +57,10 @@ static const OdEquipDef sEquipDefs[OD_EQ_COUNT] = {
       OD_RARITY_RARE, OD_SLOT_ENGINE, 4 },
     { OD_EQ_GREAT_FOX_ENGINE, "Great Fox Experimental Engine", "GFE", "Every 29 s (-3 s per level) Overdrive doubles all kill points for 5 s (+1 s per level).",
       OD_RARITY_LEGENDARY, OD_SLOT_ENGINE, 3 },
+    { OD_EQ_BUILT_DIFFERENT, "Built Different", "BLT", "Every 2 s boosting adds +0.2 Mult (per level), +10% per blind cleared. Boost meter drains 33% faster.",
+      OD_RARITY_LEGENDARY, OD_SLOT_ENGINE, 3 },
+    { OD_EQ_MOMENTUM_BANK, "Momentum Bank", "MOM", "When a combo ends, the next combo starts with 25% (+10% per level) of its Combo Mult.",
+      OD_RARITY_UNCOMMON, OD_SLOT_HULL, 3 },
 };
 
 static const OdPassiveDef sPassiveDefs[OD_PS_COUNT] = {
@@ -134,6 +138,14 @@ static const OdPassiveDef sPassiveDefs[OD_PS_COUNT] = {
     { OD_PS_STAR_WOLF_CONTRACT, "Star Wolf Contract", "SW", "Cleared blinds pay 1 credit per 40 kills (max 8).", OD_RARITY_COMMON },
     { OD_PS_GREAT_FOX_SUPPORT, "Great Fox Support", "GF", "Every 3rd cleared blind upgrades a random equipped item for free.",
       OD_RARITY_LEGENDARY },
+    { OD_PS_SLIPSTREAM, "Slipstream Protocol", "SP", "Every 5 kills in a row adds +2 chips per kill. A hit resets it.", OD_RARITY_COMMON },
+    { OD_PS_AFTERIMAGE, "Afterimage", "AI", "Every 10th kill triggers its scoring effects a second time.", OD_RARITY_RARE },
+    { OD_PS_COMBAT_REFLEXES, "Combat Reflexes", "CR", "Every 5 kills adds +1 Mult for the rest of the blind.", OD_RARITY_UNCOMMON },
+    { OD_PS_SALVAGE_PROTOCOL, "Salvage Protocol", "SV", "Each bomb used: random bonus this blind: +5 chips, +0.5 Mult or +1 s combo time.",
+      OD_RARITY_RARE },
+    { OD_PS_LOADED_DICE, "Loaded Dice", "LD", "Every 6th kill also scores a bonus worth 50% of its points.", OD_RARITY_UNCOMMON },
+    { OD_PS_LUCKY_COMPUTER, "Lucky Flight Computer", "LF", "Each blind starts with a random +1 to +6 Mult.", OD_RARITY_UNCOMMON },
+    { OD_PS_FORMATION_GEOMETRY, "Formation Geometry", "FG", "Formation of 2/3/4/5 kills: +2/+4/+7/+11 Mult.", OD_RARITY_RARE },
 };
 
 static const OdModDef sModDefs[OD_MOD_COUNT] = {

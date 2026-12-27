@@ -103,6 +103,8 @@ typedef enum {
     OD_EQ_WARP_CAPACITOR,
     OD_EQ_TACHYON_DRIVE,
     OD_EQ_GREAT_FOX_ENGINE,
+    OD_EQ_BUILT_DIFFERENT,
+    OD_EQ_MOMENTUM_BANK,
     OD_EQ_COUNT
 } OdEquipId;
 
@@ -158,6 +160,13 @@ typedef enum {
     OD_PS_WOLFS_RIVALRY,
     OD_PS_STAR_WOLF_CONTRACT,
     OD_PS_GREAT_FOX_SUPPORT,
+    OD_PS_SLIPSTREAM,
+    OD_PS_AFTERIMAGE,
+    OD_PS_COMBAT_REFLEXES,
+    OD_PS_SALVAGE_PROTOCOL,
+    OD_PS_LOADED_DICE,
+    OD_PS_LUCKY_COMPUTER,
+    OD_PS_FORMATION_GEOMETRY,
     OD_PS_COUNT
 } OdPassiveId;
 
@@ -250,7 +259,7 @@ typedef enum {
 enum { OD_POP_NONE, OD_POP_JACKPOT, OD_POP_NOPE, OD_POP_ROLL_X2, OD_POP_ROLL_HALF, OD_POP_BURST, OD_POP_CREDIT,
        OD_POP_RESTORED, OD_POP_SHIELD, OD_POP_BOMBS, OD_POP_MARKS,
        OD_POP_ABKILL, /* val = ability id: its per-kill message */
-       OD_POP_X3, OD_POP_ENERGY, OD_POP_INTERCEPT, OD_POP_CLAIMED, OD_POP_CHAIN, OD_POP_PIERCE };
+       OD_POP_X3, OD_POP_ENERGY, OD_POP_INTERCEPT, OD_POP_CLAIMED, OD_POP_CHAIN, OD_POP_PIERCE, OD_POP_LUCKY };
 
 typedef struct {
     int id;
@@ -348,6 +357,11 @@ typedef struct {
     int reflectStored; /* Reflective Armor: hits waiting to be reflected */
     int livesLost;     /* revives used this blind (Peppy's Wisdom) */
     int abMarks;       /* Dead Eye: targets currently marked (set by the world half) */
+    int slipKills;     /* Slipstream Protocol: kills since the last hit */
+    int reflexKills;   /* Combat Reflexes */
+    int salvChips;     /* Salvage Protocol: bonus chips per kill this blind */
+    int salvCombat;    /* Salvage Protocol: extra combo window ticks this blind */
+    int bankMultX100;  /* Momentum Bank: carried Combo Mult for the current combo */
     int popKind, popVal, popSeq; /* latest HUD popup request (see OD_POP_*) */
 
     /* Active Ability state for this blind (all in 30 Hz ticks) */

@@ -601,6 +601,47 @@ static void test_new_content(void) {
     CHECK(r.live.score >= 0 && r.live.score <= 2000000000 && od_hud_mult_x100(&r) <= 1000000 && od_run_validate(&r) >= 0, "everything stacked stays in range");
 }
 
+static void test_idea_update(void) {
+    OdRun r; OdMeta m; int i, a, b;
+    /* Slipstream: +2 chips per 5 kills in a row, reset by a hit */
+    begin(&r, &m, 71); r.passive[0] = OD_PS_SLIPSTREAM; a = od_hud_chips(&r);
+    od_event_kills(&r, 5); CHECK(od_hud_chips(&r) == a + 2, "slipstream +2");
+    od_event_damage(&r); CHECK(od_hud_chips(&r) == a, "slipstream resets on a hit");
+    /* Combat Reflexes: +1 Mult per 5 kills */
+    begin(&r, &m, 72); r.passive[0] = OD_PS_COMBAT_REFLEXES; a = r.live.flatMultX100;
+    od_event_kills(&r, 10); CHECK(r.live.flatMultX100 == a + 200, "reflexes +2 Mult after 10 kills");
+    /* Salvage Protocol: every bomb pays one bonus */
+    begin(&r, &m, 73); r.passive[0] = OD_PS_SALVAGE_PROTOCOL;
+    a = r.live.salvChips + r.live.flatMultX100 + r.live.salvCombat; od_event_bomb_used(&r);
+    CHECK(r.live.salvChips + r.live.flatMultX100 + r.live.salvCombat > a, "salvage bonus");
+    /* Lucky Flight Computer: +1..+6 Mult each blind */
+    for (i = 0; i < 30; i++) { begin(&r, &m, 100 + i); r.passive[0] = OD_PS_LUCKY_COMPUTER; r.phase = OD_PHASE_BLIND_SELECT; { int lv; r.live.flatMultX100 = 0; od_select_blind(&r, &lv); } CHECK(r.live.flatMultX100 >= 100 && r.live.flatMultX100 <= 600 && r.live.popKind == OD_POP_LUCKY, "lucky roll %d", r.live.flatMultX100); }
+    /* Formation Geometry: 2/3/4/5 kills -> +2/+4/+7/+11 */
+    begin(&r, &m, 74); a = od_hud_mult_x100(&r); od_event_kills(&r, 1); b = od_hud_mult_x100(&r);
+    r.passive[0] = OD_PS_FORMATION_GEOMETRY; begin(&r, &m, 74); r.passive[0] = OD_PS_FORMATION_GEOMETRY;
+    od_event_kills(&r, 5); CHECK(od_hud_mult_x100(&r) >= 100 + 5 * 25 + 1100, "formation of 5 pays +11");
+    /* Afterimage: the 10th kill scores twice */
+    begin(&r, &m, 75); od_event_kills(&r, 9); a = r.live.score; od_event_kills(&r, 1); a = r.live.score - a;
+    begin(&r, &m, 75); r.passive[0] = OD_PS_AFTERIMAGE; od_event_kills(&r, 9); b = r.live.score; od_event_kills(&r, 1); b = r.live.score - b;
+    CHECK(b >= a * 2 - 2 && b <= a * 2 + 2, "afterimage doubles the 10th kill (%d vs %d)", a, b);
+    /* Loaded Dice: 6th kill gets +50% */
+    begin(&r, &m, 76); od_event_kills(&r, 5); a = r.live.score; od_event_kills(&r, 1); a = r.live.score - a;
+    begin(&r, &m, 76); r.passive[0] = OD_PS_LOADED_DICE; od_event_kills(&r, 5); b = r.live.score; od_event_kills(&r, 1); b = r.live.score - b;
+    CHECK(b > a, "loaded dice bonus");
+    /* Built Different grows per cleared blind, and works without Vector Thrusters */
+    begin(&r, &m, 77); equip(&r, OD_EQ_BUILT_DIFFERENT, 1); a = r.live.flatMultX100;
+    for (i = 0; i < 2 * OD_TICKS_PER_SEC; i++) od_event_boost(&r);
+    b = r.live.flatMultX100 - a; CHECK(b == 20, "built different +0.2 per 2 s (%d)", b);
+    r.blindsCleared = 5; a = r.live.flatMultX100; for (i = 0; i < 2 * OD_TICKS_PER_SEC; i++) od_event_boost(&r);
+    CHECK(r.live.flatMultX100 - a == 30, "built different +50%% after 5 blinds (%d)", r.live.flatMultX100 - a);
+    /* Momentum Bank: next combo keeps 25% of the last combo's Combo Mult */
+    begin(&r, &m, 78); equip(&r, OD_EQ_MOMENTUM_BANK, 1); od_event_kills(&r, 20);
+    for (i = 0; i < 20 * OD_TICKS_PER_SEC && r.live.combo > 0; i++) od_event_tick(&r);
+    CHECK(r.live.combo == 0 && r.live.bankMultX100 == (20 * 25 * 25) / 100, "bank stored %d", r.live.bankMultX100);
+    a = od_hud_mult_x100(&r); od_event_kills(&r, 1); b = od_hud_mult_x100(&r);
+    CHECK(b > a, "bank applies to the next combo");
+}
+
 static void test_pops(void) {
     OdRun r; OdMeta m; int i, seq, seen = 0;
     begin(&r, &m, 61); r.mod[0] = OD_MOD_DOUBLE_OR_NOTHING; seq = r.live.popSeq;
@@ -632,6 +673,7 @@ static void test_pops(void) {
 int main(void) {
     unsigned s; int hist[40] = {0}, i;
     test_util(); test_targets(); test_shop_rules(); test_scoring(); test_cards(); test_mods(); test_abilities(); test_history(); test_no_unlocks(); test_scoring_consistency(); test_debug_mode(); test_shop_fuzz(); test_fit_font(); test_all_abilities(); test_new_content(); test_pops();
+    test_idea_update();
     for (s = 1; s <= 400; s++) { int a = sim_run(s * 2654435761u, 2 + (int) (s % 6) * 2, 0); hist[a < 39 ? a : 39]++; }
     printf("ante reached histogram:"); for (i = 1; i < 40; i++) if (hist[i]) printf(" %d:%d", i, hist[i]); printf("\n");
     sim_run(1, 6, 1); sim_run(2, 10, 1);

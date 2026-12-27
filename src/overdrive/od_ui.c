@@ -1321,6 +1321,13 @@ void od_ui_hud_update(void) {
                 sPopCol = fx_col(0x3DDC97);
                 od_ui_fx_flash(0x3DDC97, 10);
                 break;
+            case OD_POP_LUCKY:
+                od_cat(sPopText, BUF, "LUCKY  +");
+                od_cat(sPopText, BUF, nb);
+                od_cat(sPopText, BUF, " MULT");
+                sPopCol = fx_col(0xFFD84A);
+                od_ui_fx_flash(0xFFD84A, 8);
+                break;
             case OD_POP_NOPE:
                 od_cat(sPopText, BUF, "NOPE!");
                 sPopCol = fx_col(0xFF5A5A);

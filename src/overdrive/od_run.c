@@ -262,7 +262,7 @@ int od_combo_window(const OdRun* r) {
     if (boss_active(r, OD_BOSS_FRAIL_COMBO)) {
         w /= 2;
     }
-    return w;
+    return w + r->live.salvCombat;
 }
 
 /* Global tuning knob for the additive "+N Mult" Flight Cards (100 = as written on the cards). */
@@ -392,7 +392,15 @@ static int calc_mult(const OdRun* r, int extra) {
     if (c > 0) {
         add += c * 500 * ((L->combo >= 20) + (L->combo >= 40) + (L->combo >= 60));
     }
+    c = od_passive_count(r, OD_PS_FORMATION_GEOMETRY);
+    if (c > 0 && L->formationKills >= 2) {
+        static const int fg[6] = { 0, 0, 200, 400, 700, 1100 };
+        add += c * fg[clamp_i(L->formationKills, 2, 5)];
+    }
     add = (add / 100) * OD_CARD_MULT_PCT;
+    if (L->combo > 0) {
+        add += L->bankMultX100;
+    }
     c = od_equip_level(r, OD_EQ_TACHYON_DRIVE);
     if (c > 0) {
         add += clamp_i(L->cleanKills, 0, 100) * 8 * c;
@@ -504,6 +512,8 @@ int od_hud_chips(const OdRun* r) {
     if (od_has_passive(r, OD_PS_BANKED)) {
         c += r->credits / 10;
     }
+    c += r->live.salvChips;
+    c += (r->live.slipKills / 5) * 2 * od_passive_count(r, OD_PS_SLIPSTREAM);
     c += r->combatBonus * od_passive_count(r, OD_PS_COMBAT_TRAINING);
     c += r->cloneBonus * od_passive_count(r, OD_PS_CLONING_BAY);
     return clamp_i(c, 0, OD_MAX_CHIPS);
@@ -612,6 +622,7 @@ void od_event_kills(OdRun* r, int n) {
         int rp;
         int extra = 0;
         int zeroKill = 0;
+        int repsK;
         int arc = od_equip_level(r, OD_EQ_ARC_CANNON);
         int tier;
 
@@ -632,6 +643,12 @@ void od_event_kills(OdRun* r, int n) {
 
         r->live.kills++;
         r->live.combo++;
+        r->live.slipKills = clamp_i(r->live.slipKills + 1, 0, 100000);
+        r->live.reflexKills++;
+        if (r->live.reflexKills % 5 == 0 && od_has_passive(r, OD_PS_COMBAT_REFLEXES)) {
+            r->live.flatMultX100 =
+                clamp_i(r->live.flatMultX100 + 100 * od_passive_count(r, OD_PS_COMBAT_REFLEXES), 0, OD_MAX_MULT_X100 / 2);
+        }
         r->live.comboTimer = od_combo_window(r) * (r->active == OD_AB_COMBO_ACCELERATOR && r->live.abLeft > 0 ? 2 : 1);
         if (r->live.combo > r->live.bestCombo) {
             r->live.bestCombo = r->live.combo;
@@ -694,7 +711,11 @@ void od_event_kills(OdRun* r, int n) {
         if (is_fib_level(r->equip[OD_SLOT_LASER].level)) {
             extra += 800 * od_passive_count(r, OD_PS_LUCKY_64);
         }
-        for (rp = 0; rp < reps; rp++) {
+        repsK = reps;
+        if (r->live.kills % 10 == 0) {
+            repsK += od_passive_count(r, OD_PS_AFTERIMAGE);
+        }
+        for (rp = 0; rp < repsK; rp++) {
             int pts = points_for(chips, calc_mult(r, extra));
             r->live.evChips = chips;
             r->live.evMult = calc_mult(r, extra);
@@ -762,6 +783,10 @@ void od_event_kills(OdRun* r, int n) {
         }
         if (od_has_mod(r, OD_MOD_COMBO_BREAKER) && r->live.combo > 0 && r->live.combo % 10 == 0) {
             add_points(r, &r->live.scoreCombat, clamp_i(points_for(chips, calc_mult(r, extra)), 0, OD_MAX_SCORE / 4) * 3);
+        }
+        if (r->live.kills % 6 == 0 && od_has_passive(r, OD_PS_LOADED_DICE) && !zeroKill) {
+            add_points(r, &r->live.scoreCombat,
+                       (clamp_i(points_for(chips, calc_mult(r, extra)), 0, OD_MAX_SCORE / 4) / 2) * od_passive_count(r, OD_PS_LOADED_DICE));
         }
         if (od_has_mod(r, OD_MOD_GOLDEN_ARWING) && ++r->live.killsSinceGolden >= 10) {
             r->live.killsSinceGolden = 0;
@@ -853,6 +878,7 @@ int od_event_damage(OdRun* r) {
     r->live.damageTaken++;
     r->live.ticksSinceDamage = 0;
     r->live.cleanKills = 0;
+    r->live.slipKills = 0;
     if (r->live.empLeft > 0) {
         /* EMP Warhead: the combo survives this hit */
     } else if (od_has_mod(r, OD_MOD_QUICK_RECOVERY)) {
@@ -883,6 +909,17 @@ int od_event_damage(OdRun* r) {
 void od_event_bomb_used(OdRun* r) {
     if (r->phase == OD_PHASE_STAGE) {
         r->live.ticksSinceBomb = 0;
+        if (od_has_passive(r, OD_PS_SALVAGE_PROTOCOL)) {
+            int sc = od_passive_count(r, OD_PS_SALVAGE_PROTOCOL);
+            int pick = od_rand_range(r, 3);
+            if (pick == 0) {
+                r->live.salvChips = clamp_i(r->live.salvChips + 5 * sc, 0, 2000);
+            } else if (pick == 1) {
+                r->live.flatMultX100 = clamp_i(r->live.flatMultX100 + 50 * sc, 0, OD_MAX_MULT_X100 / 2);
+            } else {
+                r->live.salvCombat = clamp_i(r->live.salvCombat + 30 * sc, 0, 600);
+            }
+        }
         if (od_equip_level(r, OD_EQ_EMP_WARHEAD) > 0) {
             r->live.empLeft = (3 + od_equip_level(r, OD_EQ_EMP_WARHEAD)) * OD_TICKS_PER_SEC;
         }
@@ -994,12 +1031,17 @@ int od_take_boost(OdRun* r) {
 
 void od_event_boost(OdRun* r) {
     int vt = od_equip_level(r, OD_EQ_VECTOR_THRUSTERS);
-    if (r->phase != OD_PHASE_STAGE || vt <= 0) {
+    int bd = od_equip_level(r, OD_EQ_BUILT_DIFFERENT);
+    if (r->phase != OD_PHASE_STAGE || (vt <= 0 && bd <= 0)) {
         return;
     }
     r->live.boostTicks++;
     if (r->live.boostTicks % (2 * OD_TICKS_PER_SEC) == 0) {
-        r->live.flatMultX100 = clamp_i(r->live.flatMultX100 + 15 * vt, 0, OD_MAX_MULT_X100 / 2);
+        int gain = 15 * vt;
+        if (bd > 0) { /* Built Different: its own bonus, and every boost bonus grows 10% per cleared blind */
+            gain = ((gain + 20 * bd) * (100 + 10 * clamp_i(r->blindsCleared, 0, 200))) / 100;
+        }
+        r->live.flatMultX100 = clamp_i(r->live.flatMultX100 + gain, 0, OD_MAX_MULT_X100 / 2);
     }
 }
 
@@ -1116,6 +1158,10 @@ void od_event_tick(OdRun* r) {
         !(ab_live(r) != 0 && ab_live(r)->freezeCombo)) {
         r->live.comboTimer--;
         if (r->live.comboTimer <= 0) {
+            {
+                int mb = od_equip_level(r, OD_EQ_MOMENTUM_BANK);
+                r->live.bankMultX100 = mb > 0 ? clamp_i((r->live.combo * 25 * (15 + 10 * mb)) / 100, 0, OD_MAX_MULT_X100 / 4) : 0;
+            }
             r->live.combo = 0;
             r->live.comboTimer = 0;
             r->live.tierRun = 0;
@@ -1207,6 +1253,18 @@ int od_select_blind(OdRun* r, int* outLevel) {
     retarget(r);
     if (boss_active(r, OD_BOSS_TAXMAN)) {
         r->credits = clamp_i(r->credits - 3, 0, 1000000000);
+    }
+    {
+        int lc = od_passive_count(r, OD_PS_LUCKY_COMPUTER);
+        int li;
+        int total = 0;
+        for (li = 0; li < lc; li++) {
+            total += 1 + od_rand_range(r, 6);
+        }
+        if (total > 0) {
+            L->flatMultX100 += 100 * total;
+            od_pop(r, OD_POP_LUCKY, total);
+        }
     }
     r->phase = OD_PHASE_STAGE;
     if (outLevel != OD_NULL) {

@@ -714,6 +714,13 @@ RECOMP_HOOK_RETURN("Game_Update") void od_on_game_update_post(void) {
                    pl->state != PLAYERSTATE_U_TURN) {
             od_event_boost(&gOdRun); /* Infinite Boost keeps the meter at 0, so read the boost button instead */
         }
+        if (od_equip_level(&gOdRun, OD_EQ_BUILT_DIFFERENT) > 0 && pl->boostMeter > sPrevBoostMeter + 0.01f) {
+            /* Built Different: 25% less boost capacity = the meter fills a third faster */
+            pl->boostMeter += (pl->boostMeter - sPrevBoostMeter) / 3.0f;
+            if (pl->boostMeter > 90.0f) {
+                pl->boostMeter = 90.0f;
+            }
+        }
         if (od_take_boost(&gOdRun)) {
             pl->boostMeter = 0.0f;
             pl->boostCooldown = false;
